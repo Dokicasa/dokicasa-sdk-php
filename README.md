@@ -1,3 +1,23 @@
+![DokiCasa SDK php](https://bitbucket.org/dokicasa/dokicasa-sdk-php/raw/main/assets/banner.png)
+
+<p>
+  <a href="https://packagist.org/packages/dokicasa/dokicasa-php"><img alt="Packagist" src="https://img.shields.io/packagist/v/dokicasa/dokicasa-php?color=00C9B7&logo=packagist&logoColor=white&label=Packagist"></a>
+  <a href="https://packagist.org/packages/dokicasa/dokicasa-php"><img alt="PHP" src="https://img.shields.io/packagist/php-v/dokicasa/dokicasa-php?color=777BB4&logo=php&logoColor=white"></a>
+  <a href="https://packagist.org/packages/dokicasa/dokicasa-php"><img alt="download" src="https://img.shields.io/packagist/dt/dokicasa/dokicasa-php?color=00C9B7&label=download"></a>
+  <img alt="PSR-18" src="https://img.shields.io/badge/HTTP-PSR--18-00C9B7">
+  <img alt="licenza" src="https://img.shields.io/badge/licenza-MIT-00C9B7">
+</p>
+<p>
+  <img alt="test" src="https://img.shields.io/badge/test-103%20passati-2EA44F?logo=php&logoColor=white">
+  <img alt="PHPStan" src="https://img.shields.io/badge/PHPStan-livello%20max-2EA44F">
+  <img alt="e2e" src="https://img.shields.io/badge/e2e%20sandbox-passati-2EA44F">
+  <img alt="Laravel" src="https://img.shields.io/badge/Laravel-%E2%9C%93-FF2D20?logo=laravel&logoColor=white">
+  <img alt="WordPress" src="https://img.shields.io/badge/WordPress-%E2%9C%93-21759B?logo=wordpress&logoColor=white">
+  <a href="https://docs.dokicasa.it/market-scanner-sdk-server"><img alt="docs" src="https://img.shields.io/badge/docs-docs.dokicasa.it-0B3B5C"></a>
+</p>
+
+**[Documentazione](https://docs.dokicasa.it/market-scanner-sdk-server)** · **[API Market Scanner](https://docs.dokicasa.it/market-scanner)** · **[Sandbox e token di prova](https://docs.dokicasa.it/market-scanner#test)** · **[Esempi](https://bitbucket.org/dokicasa/dokicasa-sdk-php/src/main/examples/)** · **[Changelog](https://bitbucket.org/dokicasa/dokicasa-sdk-php/src/main/CHANGELOG.md)**
+
 # dokicasa/dokicasa-php
 
 SDK PHP ufficiale del [Market Scanner](https://docs.dokicasa.it/market-scanner) di DokiCasa: catasto,

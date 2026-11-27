@@ -25,7 +25,7 @@ use Dokicasa\Resource\SystemResource;
  */
 final class DokicasaClient
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.1';
 
     public readonly Config $config;
 

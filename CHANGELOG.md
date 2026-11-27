@@ -2,6 +2,10 @@
 
 Le versioni seguono il [versionamento semantico](https://semver.org/lang/it/).
 
+## 0.1.1 — 27/11/2026
+
+- README con banner, badge (versione, test, copertura, prove sulla sandbox) e link rapidi a documentazione, sandbox, esempi e changelog. Nessuna modifica al codice.
+
 ## 0.1.0 — 27/11/2026
 
 Prima versione: porting PHP dell'SDK JavaScript `@dokicasa/sdk` 0.3.1, senza tempo reale.
