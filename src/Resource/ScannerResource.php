@@ -1,0 +1,421 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dokicasa\Resource;
+
+use Dokicasa\CancellationToken;
+use Dokicasa\Config;
+use Dokicasa\DownloadedFile;
+use Dokicasa\Exception\AbortException;
+use Dokicasa\Exception\ApiException;
+use Dokicasa\Exception\DokicasaException;
+use Dokicasa\Exception\ScanFailedException;
+use Dokicasa\Exception\ServiceUnavailableException;
+use Dokicasa\Exception\TimeoutException;
+use Dokicasa\Http\HttpClient;
+use Dokicasa\ScannerRequestStatus;
+use Dokicasa\ScanType;
+
+/**
+ * Ricerche del Market Scanner: lancio, attesa, risultati, documenti, export, monitoraggio.
+ *
+ * @phpstan-import-type RequestOptions from HttpClient
+ *
+ * @phpstan-type CreateScanOptions array{
+ *     query?: array<array-key, mixed>|null,
+ *     headers?: array<string, string>,
+ *     checkHealth?: bool,
+ *     cancellation?: CancellationToken|null,
+ * }
+ * @phpstan-type ProgressEvent array{id: int, status: string, percentage: int|float, source: 'polling'}
+ * @phpstan-type WaitOptions array{
+ *     timeoutMs?: int,
+ *     onProgress?: (callable(ProgressEvent): mixed)|null,
+ *     throwOnFailure?: bool,
+ *     maxConsecutiveErrors?: int,
+ *     cancellation?: CancellationToken|null,
+ * }
+ * @phpstan-type RunOptions array{
+ *     query?: array<array-key, mixed>|null,
+ *     headers?: array<string, string>,
+ *     checkHealth?: bool,
+ *     cancellation?: CancellationToken|null,
+ *     timeoutMs?: int,
+ *     onProgress?: (callable(ProgressEvent): mixed)|null,
+ *     throwOnFailure?: bool,
+ *     maxConsecutiveErrors?: int,
+ * }
+ */
+final class ScannerResource
+{
+    /** Attesa massima di default: 15 minuti. */
+    public const DEFAULT_WAIT_TIMEOUT_MS = 15 * 60_000;
+
+    public function __construct(
+        private readonly HttpClient $http,
+        private readonly Config $config,
+    ) {
+    }
+
+    /**
+     * Lancia una ricerca. Non aspetta il risultato: usa run() o wait().
+     * Una ricerca costa crediti: non viene mai ritentata in automatico.
+     *
+     * @param array<string, mixed> $params parametri dell'API per il tipo scelto
+     * @param CreateScanOptions $options
+     *
+     * @return array<array-key, mixed> {status, scanner_request_id, type, response?, polling_url?, reused?}
+     */
+    public function create(ScanType|string $type, array $params, array $options = []): array
+    {
+        $type = $type instanceof ScanType ? $type->value : $type;
+        if ($options['checkHealth'] ?? false) {
+            $this->assertAvailable($type, $options['cancellation'] ?? null);
+        }
+
+        return $this->http->json('POST', '/api/scanner/' . rawurlencode($type), $params, [
+            'query' => $options['query'] ?? null,
+            'headers' => $options['headers'] ?? [],
+            'cancellation' => $options['cancellation'] ?? null,
+            'retry' => false,
+        ]);
+    }
+
+    /**
+     * Lancia la ricerca e aspetta il risultato finale (polling con intervalli crescenti).
+     *
+     * @param array<string, mixed> $params
+     * @param RunOptions $options
+     *
+     * @return array<array-key, mixed> la richiesta completa
+     */
+    public function run(ScanType|string $type, array $params, array $options = []): array
+    {
+        $created = $this->create($type, $params, $options);
+        $id = $created['scanner_request_id'] ?? null;
+        if (!is_int($id) && !(is_string($id) && ctype_digit($id))) {
+            throw new DokicasaException('Risposta senza scanner_request_id: impossibile seguire la ricerca', 'UNEXPECTED_RESPONSE');
+        }
+
+        return $this->wait((int) $id, $options);
+    }
+
+    /**
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function get(int $id, array $options = []): array
+    {
+        return $this->http->json('GET', "/api/scanner-request/{$id}", null, $options);
+    }
+
+    /**
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed> {id, status, percentage, children?}
+     */
+    public function status(int $id, array $options = []): array
+    {
+        return $this->http->json('GET', "/api/scanner-request/{$id}/status", null, $options);
+    }
+
+    /**
+     * Una pagina di risultati strutturati (immobili, soggetti).
+     *
+     * @param array{page?: int, per_page?: int, include_soppressi?: bool, filters?: array<string, mixed>} $query
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed> {data, current_page, last_page, total, ...}
+     */
+    public function results(int $id, array $query = [], array $options = []): array
+    {
+        $options['query'] = $query;
+
+        return $this->http->json('GET', "/api/scanner-request/{$id}/results", null, $options);
+    }
+
+    /**
+     * Tutti i risultati, pagina dopo pagina: `foreach ($dk->scanner->iterateResults($id) as $row)`.
+     *
+     * @param array{page?: int, per_page?: int, include_soppressi?: bool, filters?: array<string, mixed>} $query
+     * @param RequestOptions $options
+     *
+     * @return \Generator<int, mixed>
+     */
+    public function iterateResults(int $id, array $query = [], array $options = []): \Generator
+    {
+        for ($page = $query['page'] ?? 1; ; $page++) {
+            $res = $this->results($id, ['page' => $page] + $query, $options);
+            $data = isset($res['data']) && is_array($res['data']) ? $res['data'] : [];
+            foreach ($data as $row) {
+                yield $row;
+            }
+            $lastPage = isset($res['last_page']) && is_numeric($res['last_page']) ? (int) $res['last_page'] : 0;
+            if ($lastPage === 0 || $page >= $lastPage || $data === []) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed> {filters}
+     */
+    public function filters(int $id, array $options = []): array
+    {
+        return $this->http->json('GET', "/api/scanner-request/{$id}/filters", null, $options);
+    }
+
+    /**
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function children(int $id, array $options = []): array
+    {
+        return $this->http->json('GET', "/api/scanner-request/{$id}/children", null, $options);
+    }
+
+    /**
+     * @param array{type?: string} $query
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function documents(int $id, array $query = [], array $options = []): array
+    {
+        $options['query'] = $query;
+
+        return $this->http->json('GET', "/api/scanner-request/{$id}/documents", null, $options);
+    }
+
+    /**
+     * Censimenti: passa alla modalita' intestatari (PROPERTY_OWNERS).
+     *
+     * @param array{search_mode?: 'PROPERTY_OWNERS'|null} $data
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function update(int $id, array $data, array $options = []): array
+    {
+        return $this->http->json('PATCH', "/api/scanner-request/{$id}", $data, $options);
+    }
+
+    /**
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function delete(int $id, array $options = []): array
+    {
+        return $this->http->json('DELETE', "/api/scanner-request/{$id}", null, $options);
+    }
+
+    /**
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function retry(int $id, array $options = []): array
+    {
+        return $this->http->json('POST', "/api/scanner-request/{$id}/retry", [], ['retry' => false] + $options);
+    }
+
+    /**
+     * Export Excel dei risultati, inviato per email (a pagamento).
+     *
+     * @param array<string, mixed> $filters
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function exportXls(int $id, array $filters = [], array $options = []): array
+    {
+        return $this->http->json('POST', "/api/scanner-request/{$id}/export-xls", $filters, ['retry' => false] + $options);
+    }
+
+    /**
+     * Export Excel per particella, inviato per email (a pagamento).
+     *
+     * @param array<string, mixed> $filters
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function exportXlsParticelle(int $id, array $filters = [], array $options = []): array
+    {
+        return $this->http->json('POST', "/api/scanner-request/{$id}/export-xls-particelle", $filters, ['retry' => false] + $options);
+    }
+
+    /**
+     * Mette in monitoraggio immobili o soggetti della ricerca (a pagamento). `models: []` = tutti.
+     *
+     * @param array{models: list<array{model_name: 'IMMOBILE'|'SOGGETTO', model_id: int}>, name?: string, note?: string, is_from_censimento?: bool} $data
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed> {total_models}
+     */
+    public function monitor(int $id, array $data, array $options = []): array
+    {
+        return $this->http->json('POST', "/api/scanner-request/{$id}/monitor", $data, ['retry' => false] + $options);
+    }
+
+    /**
+     * Salva immobili o soggetti nel proprio archivio.
+     *
+     * @param list<array{model_name: 'IMMOBILE'|'SOGGETTO', model_id: int}> $models
+     * @param RequestOptions $options
+     *
+     * @return array<array-key, mixed>
+     */
+    public function saveToDatabase(int $id, array $models, array $options = []): array
+    {
+        return $this->http->json('POST', "/api/scanner-request/{$id}/saving-database", ['models' => $models], ['retry' => false] + $options);
+    }
+
+    /**
+     * Scarica il PDF di una ricerca documentale (da result.pdf_path o da un path/URL).
+     *
+     * @param array<array-key, mixed>|string $requestOrPath la richiesta (da run/get) o il path
+     * @param string|resource|null $to file, cartella esistente, resource, o null per lo stream
+     * @param RequestOptions $options
+     */
+    public function downloadDocument(array|string $requestOrPath, mixed $to = null, array $options = []): DownloadedFile
+    {
+        $path = $requestOrPath;
+        if (is_array($requestOrPath)) {
+            $result = $requestOrPath['result'] ?? null;
+            $path = is_array($result) ? ($result['pdf_path'] ?? null) : null;
+        }
+        if (!is_string($path) || $path === '') {
+            throw new DokicasaException('La richiesta non ha un documento da scaricare (result.pdf_path vuoto)', 'NO_DOCUMENT');
+        }
+
+        return $this->http->download($path, $to, $options);
+    }
+
+    /**
+     * Aspetta che la ricerca arrivi a uno stato finale e restituisce la richiesta completa.
+     *
+     * Polling con intervalli crescenti (default da 2 a 15 secondi, fattore 1.5). Errori di rete
+     * e 5xx passeggeri sono tollerati fino a maxConsecutiveErrors; un 4xx definitivo chiude subito.
+     *
+     * Opzioni: timeoutMs (default 15 minuti), onProgress (restituire false annulla l'attesa),
+     * throwOnFailure (default true: ERROR/CANCELLED lanciano ScanFailedException),
+     * maxConsecutiveErrors (default 5), cancellation (CancellationToken).
+     *
+     * Annullare o scadere l'attesa non ferma la ricerca: va avanti lato server e si riprende
+     * con un nuovo wait($id).
+     *
+     * @param WaitOptions $options
+     *
+     * @return array<array-key, mixed>
+     *
+     * @throws ScanFailedException|TimeoutException|AbortException|ApiException
+     */
+    public function wait(int $id, array $options = []): array
+    {
+        $poll = $this->config->polling;
+        $timeoutMs = $options['timeoutMs'] ?? self::DEFAULT_WAIT_TIMEOUT_MS;
+        $maxErrors = $options['maxConsecutiveErrors'] ?? 5;
+        $throwOnFailure = $options['throwOnFailure'] ?? true;
+        $onProgress = $options['onProgress'] ?? null;
+        $cancellation = $options['cancellation'] ?? null;
+        $requestOptions = ['cancellation' => $cancellation];
+
+        $deadline = $this->http->now() + $timeoutMs;
+        $interval = $poll['intervalMs'];
+        $errors = 0;
+        $lastProgress = null;
+
+        while (true) {
+            $cancellation?->throwIfCancelled();
+            try {
+                $info = $this->status($id, $requestOptions);
+                $errors = 0;
+                $status = is_string($info['status'] ?? null) ? $info['status'] : '';
+                $percentage = $info['percentage'] ?? 0;
+                $percentage = is_int($percentage) || is_float($percentage) ? $percentage : (is_numeric($percentage) ? (float) $percentage : 0);
+
+                // avanzamenti uguali consecutivi non si ripetono
+                $key = $status . ':' . $percentage;
+                if ($key !== $lastProgress) {
+                    $lastProgress = $key;
+                    if ($onProgress !== null && $onProgress(['id' => $id, 'status' => $status, 'percentage' => $percentage, 'source' => 'polling']) === false) {
+                        throw new AbortException('Attesa annullata da onProgress');
+                    }
+                }
+
+                if (ScannerRequestStatus::isFinalStatus($status)) {
+                    $request = $this->get($id, $requestOptions);
+                    if (($request['status'] ?? null) === 'SUCCESS' || !$throwOnFailure) {
+                        return $request;
+                    }
+                    /** @var array<string, mixed> $request */
+                    throw new ScanFailedException($request);
+                }
+            } catch (AbortException|ScanFailedException $e) {
+                throw $e;
+            } catch (ApiException $e) {
+                // 4xx definitivi (es. richiesta di un altro utente, inesistente): inutile insistere
+                if ($e->status < 500 && $e->status !== 408 && $e->status !== 429) {
+                    throw $e;
+                }
+                $this->countError($id, $e, ++$errors, $maxErrors);
+            } catch (DokicasaException $e) {
+                $this->countError($id, $e, ++$errors, $maxErrors);
+            }
+
+            // prossimo controllo, con il polling che rallenta da solo
+            $delay = $interval;
+            $interval = min((int) round($interval * $poll['backoffFactor']), $poll['maxIntervalMs']);
+            $left = (int) ceil($deadline - $this->http->now());
+            if ($left <= 0 || $delay >= $left) {
+                if ($left > 0) {
+                    $this->http->sleep($left, $cancellation);
+                }
+                throw new TimeoutException(sprintf("La ricerca #%d non si e' conclusa entro %d secondi", $id, (int) round($timeoutMs / 1000)));
+            }
+            $this->http->sleep($delay, $cancellation);
+        }
+    }
+
+    private function countError(int $id, DokicasaException $e, int $errors, int $maxErrors): void
+    {
+        $this->config->logger->warning('[dokicasa] errore controllando la ricerca', ['id' => $id, 'errors' => $errors, 'error' => $e->getMessage()]);
+        if ($errors >= $maxErrors) {
+            throw $e;
+        }
+    }
+
+    /**
+     * Stato del servizio per tipo; lancia ServiceUnavailableException se e' fermo.
+     */
+    private function assertAvailable(string $type, ?CancellationToken $cancellation): void
+    {
+        $health = $this->http->json('GET', '/api/scanner/health', null, ['cancellation' => $cancellation]);
+        $alias = ['bulk-list-addresses' => 'list-addresses', 'mappa-sezioni' => 'mappa-catasto'];
+        $key = strtoupper($alias[$type] ?? $type);
+        $types = isset($health['types']) && is_array($health['types']) ? $health['types'] : [];
+        $typeInfo = is_array($types[$key] ?? null) ? $types[$key] : (is_array($types[$type] ?? null) ? $types[$type] : []);
+        $typeStatus = $typeInfo['status'] ?? null;
+        $maintenance = isset($health['maintenance']) && is_array($health['maintenance']) ? $health['maintenance'] : [];
+
+        if (($health['accepting_requests'] ?? null) === false || !empty($maintenance['scanner_blocked']) || $typeStatus === 'down') {
+            $keyInfo = is_array($types[$key] ?? null) ? $types[$key] : [];
+            $reason = $keyInfo['reason'] ?? $health['status'] ?? null;
+            throw new ServiceUnavailableException(
+                sprintf('Servizio non disponibile per %s: %s', $type, is_scalar($reason) ? (string) $reason : ''),
+                'SERVICE_DOWN',
+                503,
+                $health,
+                'GET',
+                $this->http->url('/api/scanner/health'),
+            );
+        }
+    }
+}

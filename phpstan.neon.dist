@@ -1,0 +1,9 @@
+parameters:
+    level: max
+    paths:
+        - src
+        - tests
+        - examples
+    excludePaths:
+        # richiede Laravel: e' un esempio da copiare in un'app
+        - examples/08-webhook-laravel.php
