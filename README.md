@@ -1,4 +1,4 @@
-![DokiCasa SDK php](https://bitbucket.org/dokicasa/dokicasa-sdk-php/raw/main/assets/banner.png)
+![DokiCasa SDK php](https://raw.githubusercontent.com/Dokicasa/dokicasa-sdk-php/main/assets/banner.png)
 
 <p>
   <a href="https://packagist.org/packages/dokicasa/dokicasa-php"><img alt="Packagist" src="https://img.shields.io/packagist/v/dokicasa/dokicasa-php?color=00C9B7&logo=packagist&logoColor=white&label=Packagist"></a>
@@ -16,7 +16,7 @@
   <a href="https://docs.dokicasa.it/market-scanner-sdk-server"><img alt="docs" src="https://img.shields.io/badge/docs-docs.dokicasa.it-0B3B5C"></a>
 </p>
 
-**[Documentazione](https://docs.dokicasa.it/market-scanner-sdk-server)** · **[API Market Scanner](https://docs.dokicasa.it/market-scanner)** · **[Sandbox e token di prova](https://docs.dokicasa.it/market-scanner#test)** · **[Esempi](https://bitbucket.org/dokicasa/dokicasa-sdk-php/src/main/examples/)** · **[Changelog](https://bitbucket.org/dokicasa/dokicasa-sdk-php/src/main/CHANGELOG.md)**
+**[Documentazione](https://docs.dokicasa.it/market-scanner-sdk-server)** · **[API Market Scanner](https://docs.dokicasa.it/market-scanner)** · **[Sandbox e token di prova](https://docs.dokicasa.it/market-scanner#test)** · **[Esempi](https://github.com/Dokicasa/dokicasa-sdk-php/blob/main/examples/)** · **[Changelog](https://github.com/Dokicasa/dokicasa-sdk-php/blob/main/CHANGELOG.md)**
 
 # dokicasa/dokicasa-php
 
