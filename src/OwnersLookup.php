@@ -16,7 +16,7 @@ namespace Dokicasa;
 final class OwnersLookup
 {
     /** Unita' cercate al massimo se non si passa owners_max_units. */
-    public const DEFAULT_MAX_UNITS = 50;
+    public const DEFAULT_MAX_UNITS = 100;
 
     /** Valore massimo accettato per owners_max_units. */
     public const MAX_UNITS_LIMIT = 200;

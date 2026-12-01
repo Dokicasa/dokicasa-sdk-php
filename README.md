@@ -191,7 +191,7 @@ possono chiedere anche i proprietari di ogni unità trovata, con due parametri:
 | Parametro | | |
 |---|---|---|
 | `with_owners` | `bool` | Cerca gli intestatari di ogni unità. |
-| `owners_max_units` | `int` 1–200 | Unità cercate al massimo. Default 50. |
+| `owners_max_units` | `int` 1–200 | Unità cercate al massimo. Default 100. |
 
 La ricerca si chiude come sempre (`SUCCESS`, addebitata, primo webhook), poi il server cerca i
 proprietari unità per unità; di solito arrivano entro un minuto. `run()` e `wait()` aspettano anche
@@ -230,7 +230,7 @@ ricerca è riuscita, mancano solo i proprietari.
 ricerca dei suoi proprietari riesce. Le unità di cui lo stesso utente ha già ottenuto i proprietari
 sono gratis (`reused`). Il saldo si controlla per tutte le unità insieme: se non basta non parte
 nulla (`INSUFFICIENT_FUNDS`) e per i proprietari non si paga niente; lo stesso con più unità del
-limite (`TOO_MANY_UNITS`). Il limite è 50 unità di default, alzabile fino a 200 con
+limite (`TOO_MANY_UNITS`). Il limite è 100 unità di default, alzabile fino a 200 con
 `owners_max_units`.
 
 ## Attese
