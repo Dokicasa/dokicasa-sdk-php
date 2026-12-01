@@ -8,7 +8,7 @@
   <img alt="licenza" src="https://img.shields.io/badge/licenza-MIT-00C9B7">
 </p>
 <p>
-  <img alt="test" src="https://img.shields.io/badge/test-103%20passati-2EA44F?logo=php&logoColor=white">
+  <img alt="test" src="https://img.shields.io/badge/test-119%20passati-2EA44F?logo=php&logoColor=white">
   <img alt="PHPStan" src="https://img.shields.io/badge/PHPStan-livello%20max-2EA44F">
   <img alt="e2e" src="https://img.shields.io/badge/e2e%20sandbox-passati-2EA44F">
   <img alt="Laravel" src="https://img.shields.io/badge/Laravel-%E2%9C%93-FF2D20?logo=laravel&logoColor=white">
@@ -183,6 +183,54 @@ $m = $dk->monitorings->fromCatasto([...$particella, 'name' => 'Cliente Rossi', '
 $dk->monitorings->list(['type' => 'IMMOBILE', 'text' => 'Rossi']);
 ```
 
+## Proprietari accanto a ogni unità (with_owners)
+
+Nella ricerca per indirizzo (`list-addresses`, seconda fase con `address_value`) e in `catasto` si
+possono chiedere anche i proprietari di ogni unità trovata, con due parametri:
+
+| Parametro | | |
+|---|---|---|
+| `with_owners` | `bool` | Cerca gli intestatari di ogni unità. |
+| `owners_max_units` | `int` 1–200 | Unità cercate al massimo. Default 50. |
+
+La ricerca si chiude come sempre (`SUCCESS`, addebitata, primo webhook), poi il server cerca i
+proprietari unità per unità; di solito arrivano entro un minuto. `run()` e `wait()` aspettano anche
+loro: dopo `SUCCESS` continuano finché `owners_lookup` è finale, con lo stesso timeout e lo stesso
+polling. Con `'waitForOwners' => false` si fermano a `SUCCESS`.
+
+```php
+use Dokicasa\OwnersLookup;
+
+$req = $dk->scanner->run('list-addresses', [...$via, 'address_value' => $valore, 'numero_civico' => '10',
+    'with_owners' => true, 'owners_max_units' => 80]);
+
+$owners = $dk->scanner->ownersLookup($req);          // OwnersLookup, null senza with_owners
+if ($owners->isDone()) {
+    echo "{$owners->done} unità con i proprietari, {$owners->reused} già vostre, {$owners->failed} non trovate";
+} else {
+    echo "Proprietari non cercati ({$owners->status}): {$owners->error}";   // TOO_MANY_UNITS, INSUFFICIENT_FUNDS, NO_UNITS
+}
+
+foreach ($dk->scanner->unitsWithOwners($req['id']) as ['unit' => $riga, 'owners' => $proprietari]) {
+    // $proprietari = $riga['immobile']['soggetti']
+}
+$proprietari = $dk->scanner->ownersOf($riga);          // da una riga di results()/iterateResults()
+```
+
+`owners_lookup` (in `get()`, `run()`, `wait()` e al primo livello di `results()`) vale
+`{"status":"PENDING"}` finché la ricerca è in corso, poi ha `units_total`, `done`, `reused`,
+`failed`, `running`, `max_units`, `error`, `completed_at`. Stati: `PENDING` e `RUNNING` (transitori),
+`DONE`, `TOO_MANY_UNITS`, `INSUFFICIENT_FUNDS`, `NO_UNITS` (finali); sono costanti di `OwnersLookup`
+e casi dell'enum `OwnersLookupStatus`. Gli stati finali diversi da `DONE` non lanciano eccezioni: la
+ricerca è riuscita, mancano solo i proprietari.
+
+**Costi.** Ogni unità è addebitata al prezzo partner di `intestatari-catasto`, e solo se la
+ricerca dei suoi proprietari riesce. Le unità di cui lo stesso utente ha già ottenuto i proprietari
+sono gratis (`reused`). Il saldo si controlla per tutte le unità insieme: se non basta non parte
+nulla (`INSUFFICIENT_FUNDS`) e per i proprietari non si paga niente; lo stesso con più unità del
+limite (`TOO_MANY_UNITS`). Il limite è 50 unità di default, alzabile fino a 200 con
+`owners_max_units`.
+
 ## Attese
 
 `wait($id, $opzioni)` (e `run`) controlla lo stato finché la ricerca è `SUCCESS`, `ERROR` o
@@ -195,6 +243,7 @@ $dk->monitorings->list(['type' => 'IMMOBILE', 'text' => 'Rossi']);
 | `cancellation` | — | Un `CancellationToken`: controllato prima di ogni chiamata e durante le pause. |
 | `throwOnFailure` | `true` | `ERROR`/`CANCELLED` lanciano `ScanFailedException`; con `false` restituisce la richiesta. |
 | `maxConsecutiveErrors` | 5 | Errori di rete/5xx tollerati di fila. Un 4xx definitivo (404, 403...) chiude subito. |
+| `waitForOwners` | `true` | Ricerche con `with_owners`: aspetta anche i proprietari. Con `false` restituisce a `SUCCESS`. Durante l'attesa dei proprietari `onProgress` riceve anche `owners_lookup`. |
 
 ```php
 use Dokicasa\CancellationToken;
@@ -270,6 +319,27 @@ $evento = Webhook::parse($request->getContent(), $request->header('Signature'), 
 // solo verifica, senza eccezioni
 if (!Webhook::verify($raw, $signature, $apiKey)) { http_response_code(401); exit; }
 ```
+
+**Con `with_owners` arrivano due webhook**, stesso URL e stessa firma: il primo
+(`"event": "scanner_completed"`) a ricerca finita, con `owners_lookup` `PENDING` e `next_webhook`
+che annuncia il secondo; il secondo (`"event": "owners_lookup_completed"`) quando i proprietari sono
+pronti, sempre dopo il primo. Senza `with_owners` il corpo resta `{"scanner_request": {...}}`.
+
+```php
+$evento = Webhook::parse($raw, $signature, $apiKey);
+$richiesta = Webhook::scannerRequest($evento);          // ['id' => 123, 'status' => 'SUCCESS', ...]
+
+if (Webhook::isOwnersLookupCompleted($evento)) {
+    $owners = Webhook::ownersLookup($evento);           // DONE, TOO_MANY_UNITS, INSUFFICIENT_FUNDS, NO_UNITS
+    foreach ($dk->scanner->unitsWithOwners($richiesta['id']) as ['unit' => $riga, 'owners' => $proprietari]) { /* ... */ }
+} elseif (Webhook::expectsOwnersWebhook($evento)) {
+    // ricerca pronta, i proprietari arriveranno col prossimo webhook
+} else {
+    // formato di sempre: ricerca conclusa
+}
+```
+
+`Webhook::eventType($evento)` restituisce `scanner_completed` anche per il formato senza `event`.
 
 La firma va calcolata sui byte **esatti** ricevuti: mai su `$request->all()` o su un JSON
 ricodificato. L'invio viene ritentato sugli errori di rete: rispondi `2xx` anche ai doppioni (stesso `id`).

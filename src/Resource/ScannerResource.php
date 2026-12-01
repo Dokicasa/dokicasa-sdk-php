@@ -14,6 +14,7 @@ use Dokicasa\Exception\ScanFailedException;
 use Dokicasa\Exception\ServiceUnavailableException;
 use Dokicasa\Exception\TimeoutException;
 use Dokicasa\Http\HttpClient;
+use Dokicasa\OwnersLookup;
 use Dokicasa\ScannerRequestStatus;
 use Dokicasa\ScanType;
 
@@ -28,9 +29,10 @@ use Dokicasa\ScanType;
  *     checkHealth?: bool,
  *     cancellation?: CancellationToken|null,
  * }
- * @phpstan-type ProgressEvent array{id: int, status: string, percentage: int|float, source: 'polling'}
+ * @phpstan-type ProgressEvent array{id: int, status: string, percentage: int|float, source: 'polling', owners_lookup?: array<array-key, mixed>}
  * @phpstan-type WaitOptions array{
  *     timeoutMs?: int,
+ *     waitForOwners?: bool,
  *     onProgress?: (callable(ProgressEvent): mixed)|null,
  *     throwOnFailure?: bool,
  *     maxConsecutiveErrors?: int,
@@ -42,6 +44,7 @@ use Dokicasa\ScanType;
  *     checkHealth?: bool,
  *     cancellation?: CancellationToken|null,
  *     timeoutMs?: int,
+ *     waitForOwners?: bool,
  *     onProgress?: (callable(ProgressEvent): mixed)|null,
  *     throwOnFailure?: bool,
  *     maxConsecutiveErrors?: int,
@@ -85,6 +88,10 @@ final class ScannerResource
     /**
      * Lancia la ricerca e aspetta il risultato finale (polling con intervalli crescenti).
      *
+     * Con `'with_owners' => true` nei parametri (list-addresses con address_value, catasto)
+     * l'attesa prosegue dopo SUCCESS finche' anche i proprietari di ogni unita' sono pronti,
+     * salvo `'waitForOwners' => false` nelle opzioni.
+     *
      * @param array<string, mixed> $params
      * @param RunOptions $options
      *
@@ -98,7 +105,9 @@ final class ScannerResource
             throw new DokicasaException('Risposta senza scanner_request_id: impossibile seguire la ricerca', 'UNEXPECTED_RESPONSE');
         }
 
-        return $this->wait((int) $id, $options);
+        $withOwners = filter_var($params['with_owners'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return $this->waitUntilFinal((int) $id, $options, $withOwners);
     }
 
     /**
@@ -306,7 +315,14 @@ final class ScannerResource
      *
      * Opzioni: timeoutMs (default 15 minuti), onProgress (restituire false annulla l'attesa),
      * throwOnFailure (default true: ERROR/CANCELLED lanciano ScanFailedException),
-     * maxConsecutiveErrors (default 5), cancellation (CancellationToken).
+     * maxConsecutiveErrors (default 5), cancellation (CancellationToken),
+     * waitForOwners (default true).
+     *
+     * Ricerche con `with_owners`: dopo SUCCESS, se `owners_lookup` non e' ancora finale
+     * (PENDING/RUNNING), l'attesa continua con lo stesso timeout e lo stesso polling finche'
+     * arriva a DONE, TOO_MANY_UNITS, INSUFFICIENT_FUNDS o NO_UNITS (nessuna eccezione: la
+     * ricerca e' riuscita, lo stato dei proprietari si legge con ownersLookup()). Con
+     * `waitForOwners` false restituisce gia' a SUCCESS.
      *
      * Annullare o scadere l'attesa non ferma la ricerca: va avanti lato server e si riprende
      * con un nuovo wait($id).
@@ -319,13 +335,27 @@ final class ScannerResource
      */
     public function wait(int $id, array $options = []): array
     {
+        return $this->waitUntilFinal($id, $options, false);
+    }
+
+    /**
+     * @param WaitOptions $options
+     * @param bool $expectOwners lanciata con with_owners: se owners_lookup manca ancora si aspetta
+     *
+     * @return array<array-key, mixed>
+     */
+    private function waitUntilFinal(int $id, array $options, bool $expectOwners): array
+    {
         $poll = $this->config->polling;
         $timeoutMs = $options['timeoutMs'] ?? self::DEFAULT_WAIT_TIMEOUT_MS;
         $maxErrors = $options['maxConsecutiveErrors'] ?? 5;
         $throwOnFailure = $options['throwOnFailure'] ?? true;
         $onProgress = $options['onProgress'] ?? null;
         $cancellation = $options['cancellation'] ?? null;
+        $waitForOwners = $options['waitForOwners'] ?? true;
         $requestOptions = ['cancellation' => $cancellation];
+        // dopo SUCCESS, in attesa dei proprietari: si legge la richiesta completa invece dello stato
+        $waitingOwners = false;
 
         $deadline = $this->http->now() + $timeoutMs;
         $interval = $poll['intervalMs'];
@@ -335,28 +365,58 @@ final class ScannerResource
         while (true) {
             $cancellation?->throwIfCancelled();
             try {
-                $info = $this->status($id, $requestOptions);
-                $errors = 0;
-                $status = is_string($info['status'] ?? null) ? $info['status'] : '';
-                $percentage = $info['percentage'] ?? 0;
-                $percentage = is_int($percentage) || is_float($percentage) ? $percentage : (is_numeric($percentage) ? (float) $percentage : 0);
-
-                // avanzamenti uguali consecutivi non si ripetono
-                $key = $status . ':' . $percentage;
-                if ($key !== $lastProgress) {
-                    $lastProgress = $key;
-                    if ($onProgress !== null && $onProgress(['id' => $id, 'status' => $status, 'percentage' => $percentage, 'source' => 'polling']) === false) {
-                        throw new AbortException('Attesa annullata da onProgress');
-                    }
-                }
-
-                if (ScannerRequestStatus::isFinalStatus($status)) {
+                if ($waitingOwners) {
                     $request = $this->get($id, $requestOptions);
-                    if (($request['status'] ?? null) === 'SUCCESS' || !$throwOnFailure) {
+                    $errors = 0;
+                    $owners = OwnersLookup::from($request);
+                    $ownersRaw = $owners?->toArray() ?? ['status' => OwnersLookup::PENDING];
+                    $key = 'owners:' . json_encode($ownersRaw);
+                    if ($key !== $lastProgress) {
+                        $lastProgress = $key;
+                        $event = ['id' => $id, 'status' => is_string($request['status'] ?? null) ? $request['status'] : 'SUCCESS', 'percentage' => 100, 'source' => 'polling', 'owners_lookup' => $ownersRaw];
+                        if ($onProgress !== null && $onProgress($event) === false) {
+                            throw new AbortException('Attesa annullata da onProgress');
+                        }
+                    }
+                    if ($owners !== null && $owners->isFinal()) {
                         return $request;
                     }
-                    /** @var array<string, mixed> $request */
-                    throw new ScanFailedException($request);
+                } else {
+                    $info = $this->status($id, $requestOptions);
+                    $errors = 0;
+                    $status = is_string($info['status'] ?? null) ? $info['status'] : '';
+                    $percentage = $info['percentage'] ?? 0;
+                    $percentage = is_int($percentage) || is_float($percentage) ? $percentage : (is_numeric($percentage) ? (float) $percentage : 0);
+
+                    // avanzamenti uguali consecutivi non si ripetono
+                    $key = $status . ':' . $percentage;
+                    if ($key !== $lastProgress) {
+                        $lastProgress = $key;
+                        if ($onProgress !== null && $onProgress(['id' => $id, 'status' => $status, 'percentage' => $percentage, 'source' => 'polling']) === false) {
+                            throw new AbortException('Attesa annullata da onProgress');
+                        }
+                    }
+
+                    if (ScannerRequestStatus::isFinalStatus($status)) {
+                        $request = $this->get($id, $requestOptions);
+                        if (($request['status'] ?? null) === 'SUCCESS') {
+                            $owners = OwnersLookup::from($request);
+                            $ownersPending = $owners !== null ? !$owners->isFinal() : $expectOwners;
+                            if (!$waitForOwners || !$ownersPending) {
+                                return $request;
+                            }
+                            // ricerca finita, proprietari ancora in arrivo: si continua ad aspettare
+                            $waitingOwners = true;
+                            if ($owners !== null) {
+                                $lastProgress = 'owners:' . json_encode($owners->toArray());
+                            }
+                        } elseif (!$throwOnFailure) {
+                            return $request;
+                        } else {
+                            /** @var array<string, mixed> $request */
+                            throw new ScanFailedException($request);
+                        }
+                    }
                 }
             } catch (AbortException|ScanFailedException $e) {
                 throw $e;
@@ -370,18 +430,78 @@ final class ScannerResource
                 $this->countError($id, $e, ++$errors, $maxErrors);
             }
 
-            // prossimo controllo, con il polling che rallenta da solo
-            $delay = $interval;
-            $interval = min((int) round($interval * $poll['backoffFactor']), $poll['maxIntervalMs']);
-            $left = (int) ceil($deadline - $this->http->now());
-            if ($left <= 0 || $delay >= $left) {
-                if ($left > 0) {
-                    $this->http->sleep($left, $cancellation);
-                }
-                throw new TimeoutException(sprintf("La ricerca #%d non si e' conclusa entro %d secondi", $id, (int) round($timeoutMs / 1000)));
-            }
-            $this->http->sleep($delay, $cancellation);
+            $this->sleepOrTimeout($id, $deadline, $timeoutMs, $interval, $cancellation, $waitingOwners);
         }
+    }
+
+    /**
+     * Pausa prima del prossimo controllo, con il polling che rallenta da solo; TimeoutException
+     * se la pausa supererebbe la scadenza.
+     */
+    private function sleepOrTimeout(int $id, float $deadline, int $timeoutMs, int &$interval, ?CancellationToken $cancellation, bool $waitingOwners): void
+    {
+        $poll = $this->config->polling;
+        $delay = $interval;
+        $interval = min((int) round($interval * $poll['backoffFactor']), $poll['maxIntervalMs']);
+        $left = (int) ceil($deadline - $this->http->now());
+        if ($left <= 0 || $delay >= $left) {
+            if ($left > 0) {
+                $this->http->sleep($left, $cancellation);
+            }
+            $message = $waitingOwners
+                ? "La ricerca #%d e' conclusa ma i proprietari non sono arrivati entro %d secondi"
+                : "La ricerca #%d non si e' conclusa entro %d secondi";
+            throw new TimeoutException(sprintf($message, $id, (int) round($timeoutMs / 1000)));
+        }
+        $this->http->sleep($delay, $cancellation);
+    }
+
+    /**
+     * Stato dei proprietari (`owners_lookup`) da una richiesta (get/run/wait) o da una pagina
+     * di results(). null se la ricerca non aveva `with_owners`.
+     *
+     * @param array<array-key, mixed> $requestOrResults
+     */
+    public function ownersLookup(array $requestOrResults): ?OwnersLookup
+    {
+        return OwnersLookup::from($requestOrResults);
+    }
+
+    /**
+     * Le unita' della ricerca con i loro proprietari, pagina dopo pagina:
+     * `foreach ($dk->scanner->unitsWithOwners($id) as ['unit' => $riga, 'owners' => $proprietari])`.
+     *
+     * @param array{page?: int, per_page?: int, include_soppressi?: bool, filters?: array<string, mixed>} $query
+     * @param RequestOptions $options
+     *
+     * @return \Generator<int, array{unit: array<array-key, mixed>, owners: list<array<array-key, mixed>>}>
+     */
+    public function unitsWithOwners(int $id, array $query = [], array $options = []): \Generator
+    {
+        foreach ($this->iterateResults($id, $query, $options) as $row) {
+            if (is_array($row)) {
+                yield ['unit' => $row, 'owners' => $this->ownersOf($row)];
+            }
+        }
+    }
+
+    /**
+     * Proprietari di una riga di results() (`immobile.soggetti`; accetta anche l'immobile
+     * stesso). Lista vuota se non ce ne sono o se non sono stati cercati.
+     *
+     * @param array<array-key, mixed> $row
+     *
+     * @return list<array<array-key, mixed>>
+     */
+    public function ownersOf(array $row): array
+    {
+        $immobile = is_array($row['immobile'] ?? null) ? $row['immobile'] : $row;
+        $owners = $immobile['soggetti'] ?? null;
+        if (!is_array($owners)) {
+            return [];
+        }
+
+        return array_values(array_filter($owners, 'is_array'));
     }
 
     private function countError(int $id, DokicasaException $e, int $errors, int $maxErrors): void

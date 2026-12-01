@@ -2,6 +2,22 @@
 
 Le versioni seguono il [versionamento semantico](https://semver.org/lang/it/).
 
+## 0.2.0 — 01/12/2026
+
+- Proprietari accanto a ogni unità (`with_owners`, `owners_max_units`) per `list-addresses` e
+  `catasto`: `run()` / `wait()` dopo `SUCCESS` aspettano anche `owners_lookup` finché è finale
+  (stesso timeout e polling), salvo `'waitForOwners' => false`. Gli stati finali diversi da `DONE`
+  non lanciano eccezioni; il timeout durante l'attesa dei proprietari lo dice nel messaggio.
+  Senza `with_owners` non cambia nulla.
+- `OwnersLookup` (valore con `status`, contatori, `error`, `completedAt`, `isFinal()`, `isDone()`,
+  `isRejected()`, `OwnersLookup::from()` da richiesta, risultati o webhook) ed enum `OwnersLookupStatus`.
+- `ScannerResource::ownersLookup()`, `unitsWithOwners()` (unità con i proprietari, pagina dopo
+  pagina) e `ownersOf()` (proprietari di una riga dei risultati).
+- Webhook: `Webhook::eventType()`, `scannerRequest()`, `ownersLookup()`, `isOwnersLookupCompleted()`,
+  `expectsOwnersWebhook()` per i due webhook di `with_owners` e il formato di sempre. Verifica della
+  firma invariata.
+- User-Agent `dokicasa-php/0.2.0`. 119 test.
+
 ## 0.1.1 — 27/11/2026
 
 - README con banner, badge (versione, test, copertura, prove sulla sandbox) e link rapidi a documentazione, sandbox, esempi e changelog. Nessuna modifica al codice.
