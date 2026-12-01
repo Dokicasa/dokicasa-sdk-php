@@ -8,7 +8,7 @@
   <img alt="licenza" src="https://img.shields.io/badge/licenza-MIT-00C9B7">
 </p>
 <p>
-  <img alt="test" src="https://img.shields.io/badge/test-173%20passati-2EA44F?logo=php&logoColor=white">
+  <img alt="test" src="https://img.shields.io/badge/test-174%20passati-2EA44F?logo=php&logoColor=white">
   <img alt="PHPStan" src="https://img.shields.io/badge/PHPStan-livello%20max-2EA44F">
   <img alt="e2e" src="https://img.shields.io/badge/e2e%20sandbox-passati-2EA44F">
   <img alt="Laravel" src="https://img.shields.io/badge/Laravel-%E2%9C%93-FF2D20?logo=laravel&logoColor=white">

@@ -1942,7 +1942,12 @@
                     "type": "string"
                 },
                 "nome_cognome": {
-                    "type": "string"
+                    "type": "string",
+                    "source": [
+                        "nome_cognome",
+                        "denominazione"
+                    ],
+                    "description": "Nome e cognome o ragione sociale (in /results arriva come denominazione)"
                 },
                 "codice_fiscale": {
                     "type": "string"

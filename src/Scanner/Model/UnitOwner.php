@@ -31,10 +31,10 @@ final class UnitOwner extends AbstractModel
         return $this->str(['denominazione']);
     }
 
-    /** nome cognome */
+    /** Nome e cognome o ragione sociale (in /results arriva come denominazione) */
     public function getNomeCognome(): ?string
     {
-        return $this->str(['nome_cognome']);
+        return $this->str(['nome_cognome', 'denominazione']);
     }
 
     /** codice fiscale */

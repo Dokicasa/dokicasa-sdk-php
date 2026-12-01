@@ -502,8 +502,8 @@ final class ScannerResource
      * }
      * ```
      *
-     * Le legge da dove stanno: dentro il risultato (sandbox, ricerche per codice fiscale) o
-     * pagina per pagina da /results (produzione), senza che chi integra debba saperlo.
+     * Le legge pagina per pagina da /results, con i proprietari se cercati (with_owners); se
+     * /results e' vuoto usa quelle dentro il risultato. Chi integra non deve saperlo.
      *
      * @param array{per_page?: int, include_soppressi?: bool, filters?: array<string, mixed>} $query
      * @param RequestOptions $options
@@ -513,20 +513,20 @@ final class ScannerResource
     public function units(int|ScannerRequest $request, array $query = [], array $options = []): \Generator
     {
         $model = $request instanceof ScannerRequest ? $request : $this->find($request, $options);
-        $inline = $model->getInlineUnits();
-        if ($inline !== []) {
-            yield from $inline;
-
-            return;
-        }
+        // /results e' la fonte completa (con with_owners i proprietari stanno solo li', in
+        // immobile.soggetti); le unita' nel risultato servono solo se /results e' vuoto.
+        $yielded = 0;
         $id = $model->getId();
-        if ($id === null) {
-            return;
-        }
-        foreach ($this->iterateResults($id, $query, $options) as $row) {
-            if (is_array($row)) {
-                yield Unit::fromArray($row);
+        if ($id !== null) {
+            foreach ($this->iterateResults($id, $query, $options) as $row) {
+                if (is_array($row)) {
+                    $yielded++;
+                    yield Unit::fromArray($row);
+                }
             }
+        }
+        if ($yielded === 0) {
+            yield from $model->getInlineUnits();
         }
     }
 

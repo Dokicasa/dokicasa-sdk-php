@@ -97,7 +97,7 @@ final class TypedScannerTest extends TestCase
 
         self::assertCount(2, $units);
         self::assertSame(200.0, $units[1]->getRendita());
-        self::assertCount(1, $http->byMethod('GET'), 'niente chiamate a /results');
+        self::assertCount(2, $http->byMethod('GET'), '/results vuoto: si usano le unita\' del risultato');
     }
 
     #[Test]
@@ -129,5 +129,20 @@ final class TypedScannerTest extends TestCase
         self::assertSame('%PDF-1.4 prova', file_get_contents((string) $target));
         self::assertSame('/api/visure/x', $http->last()->path);
         @unlink((string) $target);
+    }
+
+    #[Test]
+    public function units_preferisce_results_che_ha_i_proprietari(): void
+    {
+        $http = self::fake(fn (RecordedRequest $req) => str_ends_with($req->path, '/results')
+            ? self::json(200, ['current_page' => 1, 'last_page' => 1, 'data' => [['subalterno' => '1', 'immobile' => ['soggetti' => [['denominazione' => 'MARIO ROSSI', 'nome' => 'MARIO', 'cognome' => 'ROSSI', 'pivot' => ['quota' => '1/1']]]]]]])
+            : self::json(200, []));
+        $request = ScannerRequest::fromArray(['id' => 8, 'status' => 'SUCCESS', 'result' => ['immobili' => [['subalterno' => '1']]]]);
+
+        $units = iterator_to_array($this->client($http)->scanner->units($request), false);
+
+        self::assertCount(1, $units);
+        self::assertSame('1/1', $units[0]->getOwners()[0]->getQuota(), 'i proprietari arrivano da /results');
+        self::assertSame('MARIO ROSSI', $units[0]->getOwners()[0]->getNomeCognome());
     }
 }
