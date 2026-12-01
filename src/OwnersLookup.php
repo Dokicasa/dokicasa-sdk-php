@@ -27,6 +27,7 @@ final class OwnersLookup
     public const TOO_MANY_UNITS = 'TOO_MANY_UNITS';
     public const INSUFFICIENT_FUNDS = 'INSUFFICIENT_FUNDS';
     public const NO_UNITS = 'NO_UNITS';
+    public const ERROR = 'ERROR';
 
     /**
      * @param array<array-key, mixed> $raw il JSON originale, con eventuali campi futuri

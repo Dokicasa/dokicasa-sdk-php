@@ -123,4 +123,14 @@ final class ErrorsTest extends TestCase
         $cause = new \RuntimeException('origine');
         self::assertSame($cause, (new DokicasaException('x', 'Y', $cause))->getPrevious());
     }
+
+    #[Test]
+    public function il_messaggio_del_422_dice_il_motivo(): void
+    {
+        $fields = ApiException::fromResponse(422, ['data' => ['foglio' => ['Il foglio non e\' valido'], 'comune' => ['Obbligatorio']]], 'POST', 'u');
+        self::assertSame("foglio: Il foglio non e' valido; comune: Obbligatorio", $fields->getMessage());
+
+        $duplicate = ApiException::fromResponse(422, ['data' => ['duplicate' => ['Hai gia\' effettuato una richiesta identica, attendi il completamento.']]], 'POST', 'u');
+        self::assertSame("Hai gia' effettuato una richiesta identica, attendi il completamento.", $duplicate->getMessage());
+    }
 }

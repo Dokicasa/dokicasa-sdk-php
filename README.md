@@ -8,7 +8,7 @@
   <img alt="licenza" src="https://img.shields.io/badge/licenza-MIT-00C9B7">
 </p>
 <p>
-  <img alt="test" src="https://img.shields.io/badge/test-119%20passati-2EA44F?logo=php&logoColor=white">
+  <img alt="test" src="https://img.shields.io/badge/test-172%20passati-2EA44F?logo=php&logoColor=white">
   <img alt="PHPStan" src="https://img.shields.io/badge/PHPStan-livello%20max-2EA44F">
   <img alt="e2e" src="https://img.shields.io/badge/e2e%20sandbox-passati-2EA44F">
   <img alt="Laravel" src="https://img.shields.io/badge/Laravel-%E2%9C%93-FF2D20?logo=laravel&logoColor=white">
@@ -24,6 +24,11 @@ SDK PHP ufficiale del [Market Scanner](https://docs.dokicasa.it/market-scanner) 
 visure, ispezioni ipotecarie, censimenti di zona e monitoraggi. Lancia la ricerca, ne segue
 l'avanzamento con un polling che rallenta da solo e restituisce il risultato. Ritentativi,
 `Retry-After`, timeout, annullamento, errori tipizzati e verifica dei webhook sono già gestiti.
+
+**Tutto tipizzato.** Ogni tipo di ricerca ha la sua classe (`VisuraCatasto`, `ListAddresses`,
+`TaxData`...) con argomenti per nome ed enum per i valori ammessi, e ogni risposta è un modello con
+i getter (`getPdfUrl()`, `getOwners()`, `getRendita()`...). L'editor suggerisce tutto, PHPStan
+controlla tutto, e un parametro sbagliato si scopre **prima** della chiamata, senza spendere.
 
 È il porting dell'SDK JavaScript [`@dokicasa/sdk`](https://docs.dokicasa.it/market-scanner-sdk):
 stessi metodi, stessi nomi (camelCase), stesse regole su ritentativi ed errori.
@@ -65,29 +70,44 @@ meglio se con i namespace prefissati (es. PHP-Scoper o Strauss) per non scontrar
 
 ```php
 use Dokicasa\DokicasaClient;
+use Dokicasa\Scanner\Enum\TipoVisura;
+use Dokicasa\Scanner\Request\VisuraCatasto;
 
 $dk = new DokicasaClient([
     'apiKey' => getenv('DOKICASA_API_KEY'),   // se manca, l'SDK legge da solo DOKICASA_API_KEY
     'environment' => 'sandbox',               // 'production' quando sei pronto
 ]);
 
-$visura = $dk->scanner->run(
-    'visura-catasto',
-    ['comune' => 'Roma', 'provincia' => 'RM', 'foglio' => '123', 'particella' => '45', 'tipo_visura' => 'ANALITICA'],
-    ['onProgress' => fn (array $p) => printf("%s %d%%\n", $p['status'], $p['percentage'])],
-);
+$visura = $dk->scanner->run(new VisuraCatasto(
+    comune: 'Roma',
+    provincia: 'RM',
+    foglio: '123',
+    particella: '45',
+    tipoVisura: TipoVisura::Analitica,
+));
 
-$file = $dk->scanner->downloadDocument($visura, __DIR__ . '/visura.pdf');   // scritto a blocchi
+if ($visura->isSuccessful()) {
+    $dk->scanner->downloadDocument($visura, __DIR__ . '/visura.pdf');   // scritto a blocchi
+}
 ```
 
-`run` lancia la ricerca e aspetta che finisca. Per lanciarla e aspettarla in due momenti diversi
-(es. lancio nella richiesta web, attesa in un job) usa `create` e poi `wait($id)`.
+`run` lancia la ricerca, aspetta che finisca e restituisce un modello `ScannerRequest`. Per lanciarla
+e aspettarla in due momenti diversi (es. lancio nella richiesta web, attesa in un job) usa `create`
+e poi `waitFor`:
+
+```php
+$created = $dk->scanner->create($richiesta);          // ScanCreated: $created->getId()
+// ... più tardi, anche in un altro processo
+$visura = $dk->scanner->waitFor($created->getId(), [
+    'onProgress' => fn (array $p) => printf("%s %d%%\n", $p['status'], $p['percentage']),
+]);
+```
 
 > **In produzione le ricerche costano.** Ogni `run` / `create` in produzione è una ricerca vera e
 > consuma credito. L'SDK **non rilancia mai da solo una ricerca**: ritenta solo le letture.
 
-Le risposte sono array PHP, con le stesse chiavi del JSON dell'API (vedi il
-[formato dei risultati](https://docs.dokicasa.it/market-scanner#risultati)).
+Le richieste tipizzate restituiscono modelli con i getter; chi preferisce gli array può continuare a
+usarli (vedi [Stile ad array](#stile-ad-array)).
 
 ## Configurazione
 
@@ -126,27 +146,163 @@ La API key non compare mai nei messaggi d'errore, nei log né negli array passat
 
 ## Ricerche
 
-I parametri sono quelli dell'API ([elenco dei tipi](https://docs.dokicasa.it/market-scanner#tipi)).
-Il tipo si passa come stringa o con l'enum `ScanType`.
+Ogni tipo di ricerca ha la sua classe in `Dokicasa\Scanner\Request`. I parametri obbligatori vanno
+nel costruttore, per nome; quelli facoltativi anche dopo, con `with...()`. **L'elenco completo, con
+tutti i parametri e i valori ammessi, è in [docs/ricerche.md](docs/ricerche.md).**
+
+| Classe | Cosa fa |
+|---|---|
+| `VisuraCatasto` | Visura catastale di un immobile (PDF) |
+| `VisuraTaxData` | Visura per codice fiscale o partita IVA (PDF) |
+| `IntestatariCatasto` | Intestatari di un'unità immobiliare |
+| `Catasto` | Unità immobiliari di una particella |
+| `ListAddresses` | Ricerca per indirizzo (vie, poi unità della via) |
+| `TaxData` | Immobili di un codice fiscale o partita IVA |
+| `ImmobiliByName` | Immobili di una persona da nome e cognome |
+| `SearchFiscalCode` / `SearchCompany` | Trova una persona o un'azienda |
+| `IspezioneCatasto` / `IspezioneTaxData` | Ispezione ipotecaria (PDF) |
+| `NotaCatasto` / `NotaTaxData` | Nota di trascrizione o iscrizione (PDF) |
+| `MappaCatasto` / `MappaSezioni` / `ElaboratoPlanimetrico` / `ElencoImmobili` | Mappe ed elaborati (PDF) |
+| `BulkListAddresses` | Censimento di zona |
 
 ```php
-use Dokicasa\ScanType;
+use Dokicasa\Scanner\Enum\{CatastoType, FormatoMappa, MappaTipoRichiesta, TipoFoglio};
+use Dokicasa\Scanner\Request\{IntestatariCatasto, MappaCatasto, TaxData};
 
-$dk->scanner->run('catasto', ['comune' => 'Roma', 'foglio' => '1', 'particella' => '2', 'search_catasto_type' => 'F']);
-$dk->scanner->run(ScanType::TaxData, ['tax_code' => 'XXXXXX00X00X000X']);
-$dk->scanner->run('ispezione-tax-data', ['tax_code' => $cf, 'provincia' => 'RM', 'comune' => 'Roma']);
-$dk->scanner->run('mappa-catasto', [...$particella, 'tipo_richiesta' => 'ATTUALITA', 'tipo_foglio' => 'INTERO', 'formato' => 'A3']);
+$intestatari = $dk->scanner->run(new IntestatariCatasto(
+    comune: 'Roma', provincia: 'RM', foglio: '123', particella: '45',
+    searchCatastoType: CatastoType::Fabbricati,
+    subalterno: '7',
+));
+foreach ($intestatari->getOwners() as $owner) {
+    echo $owner->getNomeCognome(), ' ', $owner->getQuota(), PHP_EOL;   // MARIO ROSSI 1/2
+}
+
+$immobili = $dk->scanner->run(new TaxData(taxCode: 'RSSMRA80A01H501U'));
+
+$mappa = new MappaCatasto(
+    comune: 'Roma', provincia: 'RM', foglio: '123', particella: '45',
+    tipoRichiesta: MappaTipoRichiesta::Attualita,
+    tipoFoglio: TipoFoglio::Intero,
+    formato: FormatoMappa::A3,
+);
 ```
 
-**Ricerche in più passi.** Se l'API chiede una scelta (più immobili, sezioni, omonimi), il
-risultato ha `needs_selection`: si rilancia con il valore scelto.
+**Le richieste sono immutabili.** Ogni `with...()` restituisce una copia già controllata: si può
+partire da una richiesta di base e variarla.
 
 ```php
-$r = $dk->scanner->run('visura-catasto', $dati + ['enable_multi_step' => true]);
-if (!empty($r['result']['needs_selection'])) {
-    $r = $dk->scanner->run('visura-catasto', $dati + ['selected_value' => $r['result']['rows_immobili'][0]['value']]);
+$base = new VisuraCatasto(comune: 'Roma', provincia: 'RM', foglio: '123', particella: '45', tipoVisura: TipoVisura::Analitica);
+$sub7 = $base->withSubalterno('7')->withWebhook('https://tuosito.it/webhook/dokicasa');
+```
+
+Tutte le richieste hanno anche `withWebhook()`, `withCallback()`, `withForceRefresh()` e
+`withExtra([...])` per un parametro nuovo dell'API che l'SDK non conosce ancora.
+
+**Gli errori si scoprono prima di spendere.** Obbligatori mancanti, formati sbagliati (foglio,
+particella, subalterno, date), valori non ammessi e combinazioni vietate (es. mappa A4 con il foglio
+intero) lanciano `InvalidRequestException` nel costruttore: nessuna richiesta parte.
+
+```php
+use Dokicasa\Exception\InvalidRequestException;
+
+try {
+    $req = new VisuraCatasto(comune: 'Roma', provincia: 'RM', foglio: '12345', particella: '45', tipoVisura: 'ANALITICA');
+} catch (InvalidRequestException $e) {
+    $e->errors();   // ['foglio' => 'Foglio: da 1 a 4 caratteri, lettere o cifre']
 }
 ```
+
+Gli enum si possono passare anche come stringa (`tipoVisura: 'analitica'`): un valore sconosciuto
+diventa un errore con l'elenco dei valori ammessi.
+
+### Le risposte
+
+`run()`, `waitFor()` e `find($id)` restituiscono un `ScannerRequest`:
+
+| Metodo | Cosa restituisce |
+|---|---|
+| `getId()`, `getStatus()`, `getPercentage()`, `getCreatedAt()`, `getFinishedAt()` | i dati della ricerca (`getStatus()` è l'enum `ScannerRequestStatus`) |
+| `isSuccessful()`, `isFailed()`, `isFinal()`, `isNegative()` | lo stato in una riga (`isNegative()`: nessuna formalità trovata) |
+| `getPdf()`, `getPdfUrl()` | il documento delle ricerche PDF |
+| `getOwners()` | gli intestatari (`IntestatariCatasto`) |
+| `getPeople()` / `getCompanies()` | persone e aziende trovate (`SearchFiscalCode`, `SearchCompany`) |
+| `getAddresses()` | le vie del passo 1 di `ListAddresses` |
+| `needsSelection()`, `getChoices()` | la scelta richiesta nelle ricerche in più passi |
+| `getSections()` | le sezioni del comune (`MappaSezioni`) |
+| `getOwnersLookup()` | l'avanzamento dei proprietari (`with_owners`) |
+| `raw()`, `get('campo.annidato')` | il JSON dell'API così com'è, anche i campi che l'SDK non conosce |
+
+I modelli sono tolleranti: un campo mancante o scritto in modo inatteso dà `null`, mai un'eccezione.
+I numeri arrivano già convertiti (`"1.239,50"` diventa `1239.5`).
+
+### Le unità immobiliari
+
+Le ricerche che trovano unità (`Catasto`, `ListAddresses`, `TaxData`, `ImmobiliByName`, censimenti)
+si leggono tutte allo stesso modo, con `units()`: l'SDK le prende dal risultato o pagina per pagina
+da `/results`, a seconda di dove le mette l'API.
+
+```php
+$ricerca = $dk->scanner->run(new Catasto(comune: 'Roma', foglio: '123', particella: '45', searchCatastoType: CatastoType::Fabbricati));
+
+foreach ($dk->scanner->units($ricerca) as $unit) {
+    echo $unit->getCadastralReference(), ' ', $unit->getCategoria(), ' ', $unit->getRendita(), PHP_EOL;
+    // Fg. 123 Part. 45 Sub. 7 A/2 1239.5
+    if ($unit->isSuppressed()) {
+        continue;
+    }
+    foreach ($unit->getOwners() as $owner) {   // con ->withOwners(true)
+        echo '  ', $owner->getNomeCognome() ?? "{$owner->getCognome()} {$owner->getNome()}", ' ', $owner->getQuota(), PHP_EOL;
+    }
+}
+```
+
+### Ricerche in più passi
+
+Alcune ricerche propongono prima delle scelte: si guarda il risultato e si rilancia la stessa
+richiesta con il valore scelto.
+
+```php
+// Ricerca per indirizzo: passo 1 le vie, passo 2 le unità della via scelta
+$cerca = new ListAddresses(indirizzo: 'Via del Corso', comune: 'Roma', provincia: 'RM');
+$vie = $dk->scanner->run($cerca)->getAddresses();        // ['53766##VIA DEL CORSO' => 'VIA DEL CORSO', ...]
+$via = $dk->scanner->run($cerca->withAddressValue(array_key_first($vie))->withNumeroCivico('10'));
+
+// Immobili da nome e cognome: passo 1 gli omonimi
+$cerca = new ImmobiliByName(firstName: 'Mario', lastName: 'Rossi');
+$passo1 = $dk->scanner->run($cerca);
+if ($passo1->needsSelection()) {
+    $scelta = $passo1->getChoices()[0];                  // Person: getCodiceFiscale(), getDataNascita(), ...
+    $passo2 = $dk->scanner->run($cerca->withSelectedValue($scelta->getValue()));
+}
+```
+
+`getValue()` va rimandato identico, così com'è: l'SDK non lo tocca.
+
+### Stile ad array
+
+Lo stile delle versioni 0.1 e 0.2 funziona come prima: tipo e parametri dell'API, risposte array.
+
+```php
+$visura = $dk->scanner->run('visura-catasto', ['comune' => 'Roma', 'provincia' => 'RM', 'foglio' => '123', 'particella' => '45', 'tipo_visura' => 'ANALITICA']);
+echo $visura['result']['pdf_path'];
+```
+
+Per passare al nuovo stile un pezzo alla volta:
+
+| Prima | Adesso |
+|---|---|
+| `run('visura-catasto', [...])` | `run(new VisuraCatasto(...))` oppure `run(VisuraCatasto::fromArray([...]))` |
+| `$r['status'] === 'SUCCESS'` | `$r->isSuccessful()` |
+| `$r['result']['pdf_path']` | `$r->getPdfUrl()` |
+| `$r['result']['intestatari']` | `$r->getOwners()` |
+| `iterateResults($id)` | `units($ricerca)` |
+| `get($id)` | `find($id)` |
+| `wait($id)` | `waitFor($id)` |
+| un modello, ma serve l'array | `$r->raw()` |
+
+`fromArray()` accetta gli stessi array di prima e li controlla: è il modo più rapido per portare una
+integrazione esistente sul nuovo stile.
 
 **Risultati, documenti, export.**
 
@@ -271,6 +427,7 @@ Tutte le eccezioni estendono `Dokicasa\Exception\DokicasaException`; il codice a
 
 | Eccezione | Quando | Extra |
 |---|---|---|
+| `InvalidRequestException` | parametri non validi, **prima** della chiamata (niente addebiti) | `errors()`, `$e->scanType` |
 | `InsufficientFundsException` | 400 `AMOUNT_NOT_ENOUGH` | `missingAmount()`, `walletBalance()`, `totalAmount()`, `checkoutLink()` |
 | `CensusInProgressException` | 400 `PENDING_CENSIMENTO` | |
 | `PartnerPricingRequiredException` | 403 `PARTNER_PRICING_REQUIRED` | `scannerType()` |
@@ -288,9 +445,14 @@ Tutte le eccezioni estendono `Dokicasa\Exception\DokicasaException`; il codice a
 | `WebhookSignatureException` | firma del webhook non valida (`INVALID_SIGNATURE`) o corpo non JSON (`INVALID_PAYLOAD`) | |
 | `ConfigurationException` | API key mancante, ambiente sconosciuto, nessun client HTTP | |
 
+Il messaggio di un 422 dice già il motivo (`foglio: ...; comune: ...`, oppure "Hai già effettuato
+una richiesta identica" per una ricerca doppia): si può mostrare così com'è.
+
 ```php
 try {
-    $dk->scanner->run('visura-catasto', $dati);
+    $dk->scanner->run(new VisuraCatasto(...));
+} catch (InvalidRequestException $e) {
+    return $e->errors();                          // ['foglio' => '...'], nessuna chiamata partita
 } catch (InsufficientFundsException $e) {
     return "Credito insufficiente: ricarica qui {$e->checkoutLink()}";
 } catch (ValidationException $e) {
@@ -403,9 +565,9 @@ In [`examples/`](examples): `DOKICASA_API_KEY=... php examples/01-visura-catasta
 
 | | |
 |---|---|
-| `01-visura-catastale.php` | visura, avanzamento, download su file |
-| `02-immobili-da-codice-fiscale.php` | immobili da codice fiscale, intestatari |
-| `03-ricerca-in-piu-passi.php` | `needs_selection` e `selected_value` |
+| `01-visura-catastale.php` | visura con `VisuraCatasto`, avanzamento, esito negativo, download su file |
+| `02-immobili-da-codice-fiscale.php` | `TaxData` e `units()`, intestatari con `getOwners()` |
+| `03-ricerca-in-piu-passi.php` | vie e unità con `ListAddresses`, omonimi con `ImmobiliByName`, troppi risultati |
 | `04-censimento-di-zona.php` | censimento completo, risultati pagina per pagina |
 | `05-monitoraggi.php` | monitoraggio da dati catastali, nota, elenco, rimozione |
 | `06-gestione-errori.php` | ogni eccezione con il messaggio da mostrare |
@@ -423,7 +585,22 @@ vendor/bin/phpunit                       # test unitari (client HTTP finto, ness
 vendor/bin/phpstan                       # livello max
 vendor/bin/php-cs-fixer fix --dry-run    # PSR-12
 DOKICASA_E2E_API_KEY=... vendor/bin/phpunit --testsuite e2e   # facoltativo, solo sandbox
+composer check                           # tutto insieme, come prima di un rilascio
 ```
+
+**Classi generate.** Enum, richieste e modelli in `src/Scanner/{Enum,Request,Model}` e
+[docs/ricerche.md](docs/ricerche.md) sono generati da `spec/scanner.json`, la specifica del Market
+Scanner condivisa da tutti gli SDK DokiCasa (la stessa è su
+[docs.dokicasa.it/sdk/spec/scanner.json](https://docs.dokicasa.it/sdk/spec/scanner.json)). Non si
+modificano a mano: la logica sta in `AbstractScanRequest`, `AbstractModel` e nei trait di
+`src/Scanner/Model/Concerns`.
+
+```bash
+composer spec:pull       # scarica l'ultima specifica
+composer generate        # rigenera classi e docs/ricerche.md
+```
+
+Un test fallisce se le classi non corrispondono alla specifica.
 
 ## Licenza
 

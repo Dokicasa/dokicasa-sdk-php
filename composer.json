@@ -3,10 +3,24 @@
     "description": "SDK PHP ufficiale di DokiCasa: Market Scanner (catasto, visure, ispezioni, censimenti, monitoraggi) con attese, ritentativi, errori tipizzati e verifica dei webhook",
     "type": "library",
     "license": "MIT",
-    "keywords": ["dokicasa", "market-scanner", "catasto", "visura", "ispezione-ipotecaria", "sister", "agenzia-entrate", "real-estate", "sdk", "psr-18"],
+    "keywords": [
+        "dokicasa",
+        "market-scanner",
+        "catasto",
+        "visura",
+        "ispezione-ipotecaria",
+        "sister",
+        "agenzia-entrate",
+        "real-estate",
+        "sdk",
+        "psr-18"
+    ],
     "homepage": "https://docs.dokicasa.it/market-scanner-sdk",
     "authors": [
-        { "name": "Dokidoc S.r.l. (DokiCasa)", "email": "tech@dokicasa.it" }
+        {
+            "name": "Dokidoc S.r.l. (DokiCasa)",
+            "email": "tech@dokicasa.it"
+        }
     ],
     "require": {
         "php": ">=8.1",
@@ -34,10 +48,14 @@
         "nyholm/psr7": "Factory PSR-17 leggere, se il client HTTP scelto non le porta con se'"
     },
     "autoload": {
-        "psr-4": { "Dokicasa\\": "src/" }
+        "psr-4": {
+            "Dokicasa\\": "src/"
+        }
     },
     "autoload-dev": {
-        "psr-4": { "Dokicasa\\Tests\\": "tests/" }
+        "psr-4": {
+            "Dokicasa\\Tests\\": "tests/"
+        }
     },
     "scripts": {
         "test": "phpunit",
@@ -45,7 +63,15 @@
         "analyse": "phpstan analyse --memory-limit=1G",
         "cs": "php-cs-fixer fix --dry-run --diff",
         "cs:fix": "php-cs-fixer fix",
-        "check": ["@cs", "@analyse", "@test"]
+        "check": [
+            "@generate:check",
+            "@cs",
+            "@analyse",
+            "@test"
+        ],
+        "generate": "@php tools/generate.php",
+        "generate:check": "@php tools/generate.php --check",
+        "spec:pull": "@php -r \"copy('https://docs.dokicasa.it/sdk/spec/scanner.json', 'spec/scanner.json'); echo \\\"spec/scanner.json aggiornato\\n\\\";\""
     },
     "config": {
         "sort-packages": true,

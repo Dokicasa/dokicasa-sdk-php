@@ -45,6 +45,33 @@ class ApiException extends DokicasaException
     }
 
     /**
+     * I messaggi per campo di un 422 in una riga: "foglio: formato non valido; comune: obbligatorio".
+     * La richiesta doppia ha solo il suo messaggio.
+     *
+     * @param array<array-key, mixed> $obj
+     */
+    private static function fieldMessages(array $obj): string
+    {
+        $map = $obj['errors'] ?? $obj['data'] ?? null;
+        if (!is_array($map)) {
+            return '';
+        }
+        $parts = [];
+        foreach ($map as $field => $messages) {
+            $text = implode(' ', array_filter(is_array($messages) ? $messages : [$messages], 'is_string'));
+            if ($text === '') {
+                continue;
+            }
+            if ($field === 'duplicate') {
+                return $text;
+            }
+            $parts[] = "{$field}: {$text}";
+        }
+
+        return implode('; ', $parts);
+    }
+
+    /**
      * Costruisce l'eccezione giusta da una risposta HTTP non riuscita
      * (stessa mappatura di errorFromResponse dell'SDK JavaScript).
      */
@@ -59,6 +86,9 @@ class ApiException extends DokicasaException
             $message = $obj['message'];
         } elseif (is_string($error) && $error !== '') {
             $message = $error;
+        } elseif (($fields = self::fieldMessages($obj)) !== '') {
+            // 422 della validazione: {"data": {"foglio": ["..."]}} -> "foglio: ..."
+            $message = $fields;
         } elseif (is_string($body) && $body !== '') {
             $message = mb_substr($body, 0, 300);
         } else {

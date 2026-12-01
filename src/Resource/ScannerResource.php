@@ -15,6 +15,10 @@ use Dokicasa\Exception\ServiceUnavailableException;
 use Dokicasa\Exception\TimeoutException;
 use Dokicasa\Http\HttpClient;
 use Dokicasa\OwnersLookup;
+use Dokicasa\Scanner\Model\ScanCreated;
+use Dokicasa\Scanner\Model\ScannerRequest;
+use Dokicasa\Scanner\Model\Unit;
+use Dokicasa\Scanner\Request\ScanRequest;
 use Dokicasa\ScannerRequestStatus;
 use Dokicasa\ScanType;
 
@@ -62,16 +66,24 @@ final class ScannerResource
     }
 
     /**
-     * Lancia una ricerca. Non aspetta il risultato: usa run() o wait().
+     * Lancia una ricerca. Non aspetta il risultato: usa run() o waitFor().
      * Una ricerca costa crediti: non viene mai ritentata in automatico.
      *
-     * @param array<string, mixed> $params parametri dell'API per il tipo scelto
+     * Due modi di chiamarla:
+     * - con una richiesta tipizzata, `create(new VisuraCatasto(...), $options)`: torna ScanCreated;
+     * - con tipo e array, `create('visura-catasto', [...], $options)`: torna l'array dell'API.
+     *
+     * @param array<string, mixed> $params con una richiesta tipizzata: le opzioni
      * @param CreateScanOptions $options
      *
-     * @return array<array-key, mixed> {status, scanner_request_id, type, response?, polling_url?, reused?}
+     * @return ($type is ScanRequest ? ScanCreated : array<array-key, mixed>)
      */
-    public function create(ScanType|string $type, array $params, array $options = []): array
+    public function create(ScanRequest|ScanType|string $type, array $params = [], array $options = []): array|ScanCreated
     {
+        if ($type instanceof ScanRequest) {
+            /** @var CreateScanOptions $params */
+            return ScanCreated::fromArray($this->create($type->type(), $type->toArray(), $params));
+        }
         $type = $type instanceof ScanType ? $type->value : $type;
         if ($options['checkHealth'] ?? false) {
             $this->assertAvailable($type, $options['cancellation'] ?? null);
@@ -93,13 +105,20 @@ final class ScannerResource
      * salvo `'waitForOwners' => false` nelle opzioni. Si aspetta solo se la risposta contiene
      * `owners_lookup` non finale: senza il campo si torna a SUCCESS come sempre.
      *
-     * @param array<string, mixed> $params
+     * Con una richiesta tipizzata, `run(new VisuraCatasto(...), $options)`, torna il modello
+     * ScannerRequest; con tipo e array torna l'array dell'API.
+     *
+     * @param array<string, mixed> $params con una richiesta tipizzata: le opzioni
      * @param RunOptions $options
      *
-     * @return array<array-key, mixed> la richiesta completa
+     * @return ($type is ScanRequest ? ScannerRequest : array<array-key, mixed>)
      */
-    public function run(ScanType|string $type, array $params, array $options = []): array
+    public function run(ScanRequest|ScanType|string $type, array $params = [], array $options = []): array|ScannerRequest
     {
+        if ($type instanceof ScanRequest) {
+            /** @var RunOptions $params */
+            return ScannerRequest::fromArray($this->run($type->type(), $type->toArray(), $params));
+        }
         $created = $this->create($type, $params, $options);
         $id = $created['scanner_request_id'] ?? null;
         if (!is_int($id) && !(is_string($id) && ctype_digit($id))) {
@@ -288,12 +307,15 @@ final class ScannerResource
     /**
      * Scarica il PDF di una ricerca documentale (da result.pdf_path o da un path/URL).
      *
-     * @param array<array-key, mixed>|string $requestOrPath la richiesta (da run/get) o il path
+     * @param ScannerRequest|array<array-key, mixed>|string $requestOrPath la richiesta (da run/find/get) o il path
      * @param string|resource|null $to file, cartella esistente, resource, o null per lo stream
      * @param RequestOptions $options
      */
-    public function downloadDocument(array|string $requestOrPath, mixed $to = null, array $options = []): DownloadedFile
+    public function downloadDocument(ScannerRequest|array|string $requestOrPath, mixed $to = null, array $options = []): DownloadedFile
     {
+        if ($requestOrPath instanceof ScannerRequest) {
+            $requestOrPath = $requestOrPath->raw();
+        }
         $path = $requestOrPath;
         if (is_array($requestOrPath)) {
             $result = $requestOrPath['result'] ?? null;
@@ -441,6 +463,71 @@ final class ScannerResource
             throw new TimeoutException(sprintf($message, $id, (int) round($timeoutMs / 1000)));
         }
         $this->http->sleep($delay, $cancellation);
+    }
+
+    /**
+     * Una ricerca, come modello con i getter.
+     *
+     * @param RequestOptions $options
+     */
+    public function find(int $id, array $options = []): ScannerRequest
+    {
+        return ScannerRequest::fromArray($this->get($id, $options));
+    }
+
+    /**
+     * Aspetta la fine di una ricerca lanciata con create() e la restituisce come modello.
+     * Stesse opzioni di wait() (timeoutMs, onProgress, waitForOwners, ...).
+     *
+     * @param WaitOptions $options
+     *
+     * @throws ScanFailedException|TimeoutException|AbortException|ApiException
+     */
+    public function waitFor(int|ScanCreated $id, array $options = []): ScannerRequest
+    {
+        if ($id instanceof ScanCreated) {
+            $id = $id->getId() ?? throw new DokicasaException('Risposta senza scanner_request_id: impossibile seguire la ricerca', 'UNEXPECTED_RESPONSE');
+        }
+
+        return ScannerRequest::fromArray($this->wait($id, $options));
+    }
+
+    /**
+     * Tutte le unita' immobiliari trovate da una ricerca (catasto, list-addresses, tax-data,
+     * immobili-by-name, censimenti), come modelli Unit con i proprietari se cercati:
+     *
+     * ```php
+     * foreach ($dk->scanner->units($ricerca) as $unit) {
+     *     echo $unit->getCadastralReference(), ' ', $unit->getCategoria(), ' ', $unit->getRendita();
+     * }
+     * ```
+     *
+     * Le legge da dove stanno: dentro il risultato (sandbox, ricerche per codice fiscale) o
+     * pagina per pagina da /results (produzione), senza che chi integra debba saperlo.
+     *
+     * @param array{per_page?: int, include_soppressi?: bool, filters?: array<string, mixed>} $query
+     * @param RequestOptions $options
+     *
+     * @return \Generator<int, Unit>
+     */
+    public function units(int|ScannerRequest $request, array $query = [], array $options = []): \Generator
+    {
+        $model = $request instanceof ScannerRequest ? $request : $this->find($request, $options);
+        $inline = $model->getInlineUnits();
+        if ($inline !== []) {
+            yield from $inline;
+
+            return;
+        }
+        $id = $model->getId();
+        if ($id === null) {
+            return;
+        }
+        foreach ($this->iterateResults($id, $query, $options) as $row) {
+            if (is_array($row)) {
+                yield Unit::fromArray($row);
+            }
+        }
     }
 
     /**

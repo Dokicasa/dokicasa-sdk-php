@@ -6,7 +6,7 @@ namespace Dokicasa;
 
 /**
  * Stati della ricerca dei proprietari (`owners_lookup`) chiesta con `with_owners`.
- * PENDING e RUNNING sono transitori; DONE, TOO_MANY_UNITS, INSUFFICIENT_FUNDS e NO_UNITS finali.
+ * PENDING e RUNNING sono transitori; DONE, TOO_MANY_UNITS, INSUFFICIENT_FUNDS, NO_UNITS ed ERROR finali.
  */
 enum OwnersLookupStatus: string
 {
@@ -16,8 +16,9 @@ enum OwnersLookupStatus: string
     case TooManyUnits = 'TOO_MANY_UNITS';
     case InsufficientFunds = 'INSUFFICIENT_FUNDS';
     case NoUnits = 'NO_UNITS';
+    case Error = 'ERROR';
 
-    public const FINAL_STATUSES = ['DONE', 'TOO_MANY_UNITS', 'INSUFFICIENT_FUNDS', 'NO_UNITS'];
+    public const FINAL_STATUSES = ['DONE', 'TOO_MANY_UNITS', 'INSUFFICIENT_FUNDS', 'NO_UNITS', 'ERROR'];
 
     public function isFinal(): bool
     {

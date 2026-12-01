@@ -2,6 +2,38 @@
 
 Le versioni seguono il [versionamento semantico](https://semver.org/lang/it/).
 
+## 0.3.0 — 01/12/2026
+
+Ricerche e risposte tipizzate. Tutto quello che c'era prima funziona come prima.
+
+- **Una classe per ogni tipo di ricerca** in `Dokicasa\Scanner\Request` (`VisuraCatasto`,
+  `ListAddresses`, `TaxData`, `IntestatariCatasto`... 18 in tutto): argomenti per nome, enum per i
+  valori ammessi (`TipoVisura`, `CatastoType`, `TipoNota`, `FormatoMappa`...), getter, `with...()`
+  immutabili, `fromArray()` dagli array di prima. Parametri comuni: `withWebhook()`,
+  `withCallback()`, `withForceRefresh()`, `withExtra()`.
+- **Validazione prima della chiamata**: obbligatori, formati catastali, date, lunghezze, valori
+  ammessi e combinazioni vietate (mappa A4 con foglio intero, subalterno 0 sui PDF) lanciano
+  `InvalidRequestException` con `errors()` per campo. Nessuna richiesta parte, niente addebiti.
+- **Modelli delle risposte** in `Dokicasa\Scanner\Model`: `ScannerRequest` (`isSuccessful()`,
+  `getPdfUrl()`, `getOwners()`, `getPeople()`, `getCompanies()`, `getAddresses()`,
+  `needsSelection()`, `getChoices()`, `getSections()`...), `Unit`, `Owner`, `Person`, `Company`,
+  `ScanCreated`. Tolleranti: un campo strano dà null, mai un'eccezione; `raw()` e `get('a.b')` per
+  il JSON intero. I numeri all'italiana (`"1.239,50"`) arrivano convertiti.
+- `run()` e `create()` accettano una richiesta tipizzata (le opzioni diventano il secondo argomento)
+  e restituiscono i modelli. Nuovi `find($id)`, `waitFor($id)` e `units($ricerca)`, che legge le
+  unità da dove stanno (dentro il risultato o pagina per pagina da `/results`).
+  `downloadDocument()` accetta anche il modello.
+- I messaggi dei 422 dicono il motivo (`foglio: ...`, "Hai già effettuato una richiesta identica")
+  invece di "Richiesta ... fallita con stato 422".
+- Correzione: lo stato `ERROR` della ricerca dei proprietari (`with_owners`) non era riconosciuto
+  come finale, e l'attesa andava avanti fino al timeout. Aggiunti `OwnersLookupStatus::Error` e
+  `OwnersLookup::ERROR`.
+- Classi generate dalla specifica unica del Market Scanner (`spec/scanner.json`, condivisa con gli
+  altri SDK), riferimento completo in `docs/ricerche.md`, `composer generate` / `spec:pull`.
+- Esempi 01-03 riscritti col nuovo stile (l'esempio 03 leggeva un campo, `rows_immobili`, che
+  l'API non restituisce).
+- User-Agent `dokicasa-php/0.3.0`. 172 test, PHPStan livello max.
+
 ## 0.2.0 — 01/12/2026
 
 - Proprietari accanto a ogni unità (`with_owners`, `owners_max_units`) per `list-addresses` e
