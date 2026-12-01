@@ -90,7 +90,8 @@ final class ScannerResource
      *
      * Con `'with_owners' => true` nei parametri (list-addresses con address_value, catasto)
      * l'attesa prosegue dopo SUCCESS finche' anche i proprietari di ogni unita' sono pronti,
-     * salvo `'waitForOwners' => false` nelle opzioni.
+     * salvo `'waitForOwners' => false` nelle opzioni. Si aspetta solo se la risposta contiene
+     * `owners_lookup` non finale: senza il campo si torna a SUCCESS come sempre.
      *
      * @param array<string, mixed> $params
      * @param RunOptions $options
@@ -105,9 +106,7 @@ final class ScannerResource
             throw new DokicasaException('Risposta senza scanner_request_id: impossibile seguire la ricerca', 'UNEXPECTED_RESPONSE');
         }
 
-        $withOwners = filter_var($params['with_owners'] ?? false, FILTER_VALIDATE_BOOLEAN);
-
-        return $this->waitUntilFinal((int) $id, $options, $withOwners);
+        return $this->wait((int) $id, $options);
     }
 
     /**
@@ -335,17 +334,6 @@ final class ScannerResource
      */
     public function wait(int $id, array $options = []): array
     {
-        return $this->waitUntilFinal($id, $options, false);
-    }
-
-    /**
-     * @param WaitOptions $options
-     * @param bool $expectOwners lanciata con with_owners: se owners_lookup manca ancora si aspetta
-     *
-     * @return array<array-key, mixed>
-     */
-    private function waitUntilFinal(int $id, array $options, bool $expectOwners): array
-    {
         $poll = $this->config->polling;
         $timeoutMs = $options['timeoutMs'] ?? self::DEFAULT_WAIT_TIMEOUT_MS;
         $maxErrors = $options['maxConsecutiveErrors'] ?? 5;
@@ -401,15 +389,14 @@ final class ScannerResource
                         $request = $this->get($id, $requestOptions);
                         if (($request['status'] ?? null) === 'SUCCESS') {
                             $owners = OwnersLookup::from($request);
-                            $ownersPending = $owners !== null ? !$owners->isFinal() : $expectOwners;
-                            if (!$waitForOwners || !$ownersPending) {
+                            // si aspetta solo se il server ha messo owners_lookup non finale:
+                            // senza il campo (es. list-addresses senza address_value) si torna subito
+                            if (!$waitForOwners || $owners === null || $owners->isFinal()) {
                                 return $request;
                             }
                             // ricerca finita, proprietari ancora in arrivo: si continua ad aspettare
                             $waitingOwners = true;
-                            if ($owners !== null) {
-                                $lastProgress = 'owners:' . json_encode($owners->toArray());
-                            }
+                            $lastProgress = 'owners:' . json_encode($owners->toArray());
                         } elseif (!$throwOnFailure) {
                             return $request;
                         } else {

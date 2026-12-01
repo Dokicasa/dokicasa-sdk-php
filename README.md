@@ -196,7 +196,9 @@ possono chiedere anche i proprietari di ogni unità trovata, con due parametri:
 La ricerca si chiude come sempre (`SUCCESS`, addebitata, primo webhook), poi il server cerca i
 proprietari unità per unità; di solito arrivano entro un minuto. `run()` e `wait()` aspettano anche
 loro: dopo `SUCCESS` continuano finché `owners_lookup` è finale, con lo stesso timeout e lo stesso
-polling. Con `'waitForOwners' => false` si fermano a `SUCCESS`.
+polling. Con `'waitForOwners' => false` si fermano a `SUCCESS`. Si aspetta solo se la risposta
+contiene `owners_lookup` non finale: se il campo manca (per esempio `with_owners` nella prima fase di
+`list-addresses`, senza `address_value`) si torna a `SUCCESS` come sempre.
 
 ```php
 use Dokicasa\OwnersLookup;

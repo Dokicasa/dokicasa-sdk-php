@@ -149,22 +149,16 @@ final class OwnersLookupTest extends TestCase
     }
 
     #[Test]
-    public function runWithOwnersWaitsEvenIfOwnersLookupIsNotThereYet(): void
+    public function withOwnersInTheFirstPhaseWithoutOwnersLookupReturnsAtSuccess(): void
     {
-        $n = 0;
-        $http = self::fake(function (RecordedRequest $req) use (&$n) {
-            if ($req->method === 'POST') {
-                return self::json(201, ['scanner_request_id' => 42]);
-            }
-            if (str_ends_with($req->path, '/status')) {
-                return self::json(200, ['id' => 42, 'status' => 'SUCCESS', 'percentage' => 100]);
-            }
+        // list-addresses senza address_value: il server non mette owners_lookup
+        $http = self::ownersServer(null);
+        $res = $this->client($http)->scanner->run('list-addresses', ['comune' => 'Roma', 'provincia' => 'RM', 'indirizzo' => 'Via Roma', 'with_owners' => true]);
 
-            return self::json(200, ['id' => 42, 'status' => 'SUCCESS'] + (++$n >= 3 ? ['owners_lookup' => self::DONE] : []));
-        });
-        $res = $this->client($http)->scanner->run('catasto', ['comune' => 'Roma', 'with_owners' => true]);
-        self::assertSame('DONE', self::dig($res, 'owners_lookup', 'status'));
-        self::assertSame(3, $n);
+        self::assertSame('SUCCESS', $res['status']);
+        self::assertArrayNotHasKey('owners_lookup', $res);
+        self::assertSame(['POST', 'GET', 'GET', 'GET'], array_map(fn (RecordedRequest $c) => $c->method, $http->calls));
+        self::assertSame([2000], $this->clock->sleeps);
     }
 
     #[Test]

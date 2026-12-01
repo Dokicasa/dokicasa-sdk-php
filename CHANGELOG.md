@@ -8,7 +8,8 @@ Le versioni seguono il [versionamento semantico](https://semver.org/lang/it/).
   `catasto`: `run()` / `wait()` dopo `SUCCESS` aspettano anche `owners_lookup` finché è finale
   (stesso timeout e polling), salvo `'waitForOwners' => false`. Gli stati finali diversi da `DONE`
   non lanciano eccezioni; il timeout durante l'attesa dei proprietari lo dice nel messaggio.
-  Senza `with_owners` non cambia nulla.
+  Si aspetta solo se la risposta contiene `owners_lookup` non finale: senza il campo (es.
+  `list-addresses` senza `address_value`) o senza `with_owners` non cambia nulla.
 - `OwnersLookup` (valore con `status`, contatori, `error`, `completedAt`, `isFinal()`, `isDone()`,
   `isRejected()`, `OwnersLookup::from()` da richiesta, risultati o webhook) ed enum `OwnersLookupStatus`.
 - `ScannerResource::ownersLookup()`, `unitsWithOwners()` (unità con i proprietari, pagina dopo
