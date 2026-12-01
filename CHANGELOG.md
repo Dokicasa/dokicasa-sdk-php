@@ -2,6 +2,15 @@
 
 Le versioni seguono il [versionamento semantico](https://semver.org/lang/it/).
 
+## 0.3.1 — 01/12/2026
+
+- `ScannerRequest::getParcelChoices()`: le scelte di visure, ispezioni e note in più passi
+  (`rows_immobili`, `rows_telematiche`), come modelli `Choice` (`getValue()`, `getLabel()`,
+  `getFoglio()`, `getSubalterno()`...). `PdfResult` ha `getRowsImmobili()` e `getRowsTelematiche()`.
+- Correzione della 0.3.0: il CHANGELOG diceva che `rows_immobili` non esiste. Esiste: lo restituisce
+  lo spider nelle visure in più passi e l'API lo passa così com'è.
+- 173 test.
+
 ## 0.3.0 — 01/12/2026
 
 Ricerche e risposte tipizzate. Tutto quello che c'era prima funziona come prima.
@@ -30,8 +39,7 @@ Ricerche e risposte tipizzate. Tutto quello che c'era prima funziona come prima.
   `OwnersLookup::ERROR`.
 - Classi generate dalla specifica unica del Market Scanner (`spec/scanner.json`, condivisa con gli
   altri SDK), riferimento completo in `docs/ricerche.md`, `composer generate` / `spec:pull`.
-- Esempi 01-03 riscritti col nuovo stile (l'esempio 03 leggeva un campo, `rows_immobili`, che
-  l'API non restituisce).
+- Esempi 01-03 riscritti col nuovo stile.
 - User-Agent `dokicasa-php/0.3.0`. 172 test, PHPStan livello max.
 
 ## 0.2.0 — 01/12/2026

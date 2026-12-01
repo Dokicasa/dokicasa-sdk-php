@@ -8,7 +8,7 @@
   <img alt="licenza" src="https://img.shields.io/badge/licenza-MIT-00C9B7">
 </p>
 <p>
-  <img alt="test" src="https://img.shields.io/badge/test-172%20passati-2EA44F?logo=php&logoColor=white">
+  <img alt="test" src="https://img.shields.io/badge/test-173%20passati-2EA44F?logo=php&logoColor=white">
   <img alt="PHPStan" src="https://img.shields.io/badge/PHPStan-livello%20max-2EA44F">
   <img alt="e2e" src="https://img.shields.io/badge/e2e%20sandbox-passati-2EA44F">
   <img alt="Laravel" src="https://img.shields.io/badge/Laravel-%E2%9C%93-FF2D20?logo=laravel&logoColor=white">
@@ -228,7 +228,7 @@ diventa un errore con l'elenco dei valori ammessi.
 | `getOwners()` | gli intestatari (`IntestatariCatasto`) |
 | `getPeople()` / `getCompanies()` | persone e aziende trovate (`SearchFiscalCode`, `SearchCompany`) |
 | `getAddresses()` | le vie del passo 1 di `ListAddresses` |
-| `needsSelection()`, `getChoices()` | la scelta richiesta nelle ricerche in più passi |
+| `needsSelection()`, `getChoices()`, `getParcelChoices()` | la scelta richiesta nelle ricerche in più passi (omonimi; immobili o note delle visure, ispezioni e note) |
 | `getSections()` | le sezioni del comune (`MappaSezioni`) |
 | `getOwnersLookup()` | l'avanzamento dei proprietari (`with_owners`) |
 | `raw()`, `get('campo.annidato')` | il JSON dell'API così com'è, anche i campi che l'SDK non conosce |
@@ -274,6 +274,13 @@ $passo1 = $dk->scanner->run($cerca);
 if ($passo1->needsSelection()) {
     $scelta = $passo1->getChoices()[0];                  // Person: getCodiceFiscale(), getDataNascita(), ...
     $passo2 = $dk->scanner->run($cerca->withSelectedValue($scelta->getValue()));
+}
+
+// Visura (o ispezione, nota) con la particella cambiata: gli immobili fra cui scegliere
+$visura = $dk->scanner->run($richiesta->withEnableMultiStep(true));
+if ($visura->needsSelection()) {
+    $scelta = $visura->getParcelChoices()[0];             // Choice: getLabel(), getFoglio(), getSubalterno()...
+    $visura = $dk->scanner->run($richiesta->withSelectedValue($scelta->getValue()));
 }
 ```
 

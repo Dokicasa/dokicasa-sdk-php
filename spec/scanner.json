@@ -1738,6 +1738,45 @@
                 "needs_selection": {
                     "type": "boolean",
                     "default": false
+                },
+                "rows_immobili": {
+                    "type": "list",
+                    "model": "Choice",
+                    "description": "Visure e ispezioni in piu' passi: gli immobili fra cui scegliere (value -> selected_value)"
+                },
+                "rows_telematiche": {
+                    "type": "list",
+                    "model": "Choice",
+                    "description": "Note in piu' passi: le note telematiche fra cui scegliere (value -> selected_value)"
+                }
+            }
+        },
+        "Choice": {
+            "description": "Una scelta proposta da una ricerca in piu' passi",
+            "fields": {
+                "value": {
+                    "type": "string",
+                    "exact": true,
+                    "description": "Da passare come selected_value al passo dopo, identico"
+                },
+                "label": {
+                    "type": "string",
+                    "description": "Testo da mostrare"
+                },
+                "foglio": {
+                    "type": "string"
+                },
+                "particella": {
+                    "type": "string"
+                },
+                "subalterno": {
+                    "type": "string"
+                },
+                "partita": {
+                    "type": "string"
+                },
+                "sezione": {
+                    "type": "string"
                 }
             }
         },

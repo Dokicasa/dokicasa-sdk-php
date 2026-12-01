@@ -42,4 +42,24 @@ final class PdfResult extends AbstractModel
     {
         return $this->bool(['needs_selection']) ?? false;
     }
+
+    /**
+     * Visure e ispezioni in piu' passi: gli immobili fra cui scegliere (value -> selected_value)
+     *
+     * @return list<Choice>
+     */
+    public function getRowsImmobili(): array
+    {
+        return $this->listOfModels(['rows_immobili'], Choice::class);
+    }
+
+    /**
+     * Note in piu' passi: le note telematiche fra cui scegliere (value -> selected_value)
+     *
+     * @return list<Choice>
+     */
+    public function getRowsTelematiche(): array
+    {
+        return $this->listOfModels(['rows_telematiche'], Choice::class);
+    }
 }

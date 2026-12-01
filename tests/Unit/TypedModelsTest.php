@@ -163,4 +163,22 @@ final class TypedModelsTest extends TestCase
         self::assertFalse(ScanCreated::fromArray([])->getReused());
         self::assertSame('{"status":"ENQUEUED","scanner_request_id":7,"type":"CATASTO","reused":true,"reused_at":"2026-12-01T10:00:00Z"}', json_encode($created));
     }
+
+    #[Test]
+    public function le_scelte_di_visure_e_note_in_piu_passi(): void
+    {
+        $visura = ScannerRequest::fromArray(['type' => 'VISURA-CATASTO', 'status' => 'SUCCESS', 'result' => [
+            'needs_selection' => true,
+            'rows_immobili' => [['value' => '12#F#1#2#3', 'label' => 'Fg. 1 Part. 2 Sub. 3', 'foglio' => '1', 'particella' => '2', 'subalterno' => '3']],
+        ]]);
+        self::assertTrue($visura->needsSelection());
+        self::assertSame('12#F#1#2#3', $visura->getParcelChoices()[0]->getValue());
+        self::assertSame('Fg. 1 Part. 2 Sub. 3', $visura->getParcelChoices()[0]->getLabel());
+        self::assertSame('3', $visura->getParcelChoices()[0]->getSubalterno());
+        self::assertSame([], $visura->getChoices(), 'getChoices() resta per gli omonimi');
+
+        $nota = ScannerRequest::fromArray(['type' => 'NOTA-CATASTO', 'result' => ['needs_selection' => true, 'rows_telematiche' => [['value' => 'T1', 'label' => 'Nota 1']]]]);
+        self::assertSame('T1', $nota->getParcelChoices()[0]->getValue());
+        self::assertCount(1, $nota->getPdf()?->getRowsTelematiche() ?? []);
+    }
 }

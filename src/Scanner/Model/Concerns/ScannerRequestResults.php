@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dokicasa\Scanner\Model\Concerns;
 
+use Dokicasa\Scanner\Model\Choice;
 use Dokicasa\Scanner\Model\Company;
 use Dokicasa\Scanner\Model\Owner;
 use Dokicasa\Scanner\Model\PdfResult;
@@ -65,7 +66,8 @@ trait ScannerRequestResults
     public function getPdf(): ?PdfResult
     {
         $result = $this->resultArray();
-        if (!array_key_exists('pdf_path', $result) && !array_key_exists('is_nota_negativa', $result)) {
+        $pdfKeys = ['pdf_path', 'is_nota_negativa', 'rows_immobili', 'rows_telematiche'];
+        if (array_intersect($pdfKeys, array_keys($result)) === []) {
             return null;
         }
 
@@ -88,13 +90,33 @@ trait ScannerRequestResults
     }
 
     /**
-     * Le persone fra cui scegliere al passo 1 di immobili-by-name.
+     * Le persone fra cui scegliere al passo 1 di immobili-by-name. Per visure, ispezioni e
+     * note in piu' passi vedi getParcelChoices().
      *
      * @return list<Person>
      */
     public function getChoices(): array
     {
         return Person::listOf(is_array($this->resultArray()['omonimi'] ?? null) ? $this->resultArray()['omonimi'] : []);
+    }
+
+    /**
+     * Le scelte proposte da una visura, un'ispezione o una nota in piu' passi
+     * (`enable_multi_step`): gli immobili (rows_immobili) o le note telematiche
+     * (rows_telematiche). Si rilancia la stessa richiesta con withSelectedValue($scelta->getValue()).
+     *
+     * @return list<Choice>
+     */
+    public function getParcelChoices(): array
+    {
+        $result = $this->resultArray();
+        foreach (['rows_immobili', 'rows_telematiche'] as $key) {
+            if (is_array($result[$key] ?? null) && $result[$key] !== []) {
+                return Choice::listOf($result[$key]);
+            }
+        }
+
+        return [];
     }
 
     /**
