@@ -15,6 +15,7 @@ use Dokicasa\Exception\ServiceUnavailableException;
 use Dokicasa\Exception\TimeoutException;
 use Dokicasa\Http\HttpClient;
 use Dokicasa\OwnersLookup;
+use Dokicasa\Scanner\Model\AbstractModel;
 use Dokicasa\Scanner\Model\ScanCreated;
 use Dokicasa\Scanner\Model\ScannerRequest;
 use Dokicasa\Scanner\Model\Unit;
@@ -307,14 +308,19 @@ final class ScannerResource
     /**
      * Scarica il PDF di una ricerca documentale (da result.pdf_path o da un path/URL).
      *
-     * @param ScannerRequest|array<array-key, mixed>|string $requestOrPath la richiesta (da run/find/get) o il path
+     * Accetta anche un modello con pdf_path proprio: AttoCompravendutoResult o un singolo Atto
+     * della ricerca atto-compravenduto.
+     *
+     * @param ScannerRequest|AbstractModel|array<array-key, mixed>|string $requestOrPath la richiesta (da run/find/get), un modello con pdf_path o il path
      * @param string|resource|null $to file, cartella esistente, resource, o null per lo stream
      * @param RequestOptions $options
      */
-    public function downloadDocument(ScannerRequest|array|string $requestOrPath, mixed $to = null, array $options = []): DownloadedFile
+    public function downloadDocument(ScannerRequest|AbstractModel|array|string $requestOrPath, mixed $to = null, array $options = []): DownloadedFile
     {
         if ($requestOrPath instanceof ScannerRequest) {
             $requestOrPath = $requestOrPath->raw();
+        } elseif ($requestOrPath instanceof AbstractModel) {
+            $requestOrPath = $requestOrPath->get('pdf_path') ?? '';
         }
         $path = $requestOrPath;
         if (is_array($requestOrPath)) {

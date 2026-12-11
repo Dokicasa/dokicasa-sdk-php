@@ -219,6 +219,81 @@ abstract class AbstractModel implements \JsonSerializable
     }
 
     /**
+     * Mappa chiave -> modello (es. subalterno -> unita'). Una mappa vuota puo' arrivare come
+     * lista vuota ([] invece di {}): in tutti e due i casi si ottiene [].
+     *
+     * @template T of AbstractModel
+     *
+     * @param list<string> $paths
+     * @param class-string<T> $class
+     *
+     * @return array<array-key, T>
+     */
+    protected function mapOfModels(array $paths, string $class): array
+    {
+        $value = $this->first($paths);
+        if (!is_array($value)) {
+            return [];
+        }
+        $out = [];
+        foreach ($value as $key => $item) {
+            if (is_array($item)) {
+                $out[$key] = $class::fromArray($item);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Lista di stringhe: i numeri diventano stringhe, il resto si scarta.
+     *
+     * @param list<string> $paths
+     *
+     * @return list<string>
+     */
+    protected function stringList(array $paths): array
+    {
+        $value = $this->first($paths);
+        if (!is_array($value)) {
+            return [];
+        }
+        $out = [];
+        foreach ($value as $item) {
+            if (is_string($item) || is_int($item) || is_float($item)) {
+                $out[] = (string) $item;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Lista di interi: le stringhe numeriche diventano interi, il resto si scarta.
+     *
+     * @param list<string> $paths
+     *
+     * @return list<int>
+     */
+    protected function intList(array $paths): array
+    {
+        $value = $this->first($paths);
+        if (!is_array($value)) {
+            return [];
+        }
+        $out = [];
+        foreach ($value as $item) {
+            if (is_int($item)) {
+                $out[] = $item;
+            } elseif (is_string($item) && preg_match('/^-?\d+$/', $item) === 1) {
+                $out[] = (int) $item;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * @param list<string> $paths
      *
      * @return array<string, string>

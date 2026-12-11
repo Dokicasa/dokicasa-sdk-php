@@ -6,7 +6,7 @@ Una classe per ogni tipo, in `Dokicasa\Scanner\Request`. I parametri obbligatori
 (argomenti per nome), quelli facoltativi anche con `with...()`. Tutte le classi accettano in piu'
 `withWebhook()`, `withCallback()`, `withForceRefresh()` e `withExtra([...])`.
 
-Specifica: versione 2026-12-01.
+Specifica: versione 2026-12-11.
 
 | Classe | Tipo API | Cosa fa |
 |---|---|---|
@@ -28,6 +28,7 @@ Specifica: versione 2026-12-01.
 | [`ImmobiliByName`](#immobilibyname) | `immobili-by-name` | Immobili di una persona da nome e cognome (passo 1: scelta dell'omonimo) |
 | [`ListAddresses`](#listaddresses) | `list-addresses` | Ricerca per indirizzo (passo 1: vie trovate, passo 2: unita' della via) |
 | [`BulkListAddresses`](#bulklistaddresses) | `bulk-list-addresses` | Censimento di zona (piu' vie, o proprietari degli immobili) |
+| [`AttoCompravenduto`](#attocompravenduto) | `atto-compravenduto` | Ricerca dell'atto di una compravendita da mese, anno e particella (visure storiche dei subalterni, poi la nota di trascrizione). Prezzo fisso a ricerca |
 
 ## Catasto
 
@@ -270,6 +271,38 @@ Censimento di zona (piu' vie, o proprietari degli immobili). `POST /api/scanner/
 |---|---|---|---|---|
 | `$searchMode` | `search_mode` | SearchMode |  | Modalita' del censimento (senza: censimento di zona semplice) |
 
+## AttoCompravenduto
+
+Ricerca dell'atto di una compravendita da mese, anno e particella (visure storiche dei subalterni, poi la nota di trascrizione). Prezzo fisso a ricerca. `POST /api/scanner/atto-compravenduto`, risultato: `AttoCompravendutoResult`.
+
+Non accetta: `force_refresh` (con `with...()` non viene inviato).
+
+| Parametro PHP | Parametro API | Tipo | Obbligatorio | Descrizione |
+|---|---|---|---|---|
+| `$month` | `month` | int | si | Mese della vendita (1-12) |
+| `$year` | `year` | int | si | Anno della vendita |
+| `$comune` | `comune` | string | si | Comune: nome, codice ISTAT o codice catastale (es. H501) |
+| `$provincia` | `provincia` | string | si | Sigla della provincia (es. RM). TN e BZ non sono coperte (catasto tavolare) |
+| `$foglio` | `foglio` | string | si | Foglio |
+| `$particella` | `particella` | string | si | Particella |
+| `$sezione` | `sezione` | string |  | Sezione |
+| `$sezioneComune` | `sezione_comune` | string |  | Sezione urbana (es. Napoli, Genova) |
+| `$subalterni` | `subalterni` | list<string>, max 60 |  | Subalterni da controllare, nell'ordine in cui leggerli. Senza, si leggono tutti quelli della particella |
+| `$otherUnits` | `other_units` | bool |  | Solo con subalterni: se l'atto non e' tra quelli, prosegue con gli altri della particella |
+| `$includeNote` | `include_note` | bool |  | Con false si ferma agli estremi letti in visura e non scarica la nota (pdf_path null) |
+| `$categoria` | `categoria` | string |  | Dati della vendita, tutti facoltativi: fanno leggere prima i subalterni piu' simili, nessuno viene escluso. Categoria catastale: A/2, A02 o A2 |
+| `$tipologia` | `tipologia` | Tipologia |  | In alternativa alla categoria, se non la si conosce |
+| `$classe` | `classe` | string |  | Classe catastale |
+| `$vani` | `vani` | float |  | Consistenza in vani catastali |
+| `$superficie` | `superficie` | float |  | Superficie in mq |
+| `$rendita` | `rendita` | float |  | Rendita catastale in euro |
+| `$prezzo` | `prezzo` | float |  | Prezzo della vendita: distingue box e cantine dalle abitazioni quando mancano categoria e tipologia |
+| `$indirizzo` | `indirizzo` | string |  | Indirizzo |
+| `$civico` | `civico` | string |  | Numero civico |
+| `$scala` | `scala` | string |  | Scala |
+| `$piano` | `piano` | string |  | Piano: T per terra, S1 per primo interrato |
+| `$interno` | `interno` | string |  | Interno |
+
 ## Valori ammessi
 
 ### CatastoType
@@ -382,6 +415,60 @@ Stato della ricerca. `Dokicasa\ScannerRequestStatus`
 | `Success` | `SUCCESS` | Completata |
 | `Error` | `ERROR` | Fallita |
 | `Cancelled` | `CANCELLED` | Annullata (soggetto o documento non trovato) |
+
+### Tipologia
+
+Tipologia dell'immobile venduto (in alternativa alla categoria catastale). `Dokicasa\Scanner\Enum\Tipologia`
+
+| Caso | Valore | Significato |
+|---|---|---|
+| `Appartamento` | `appartamento` | Appartamento |
+| `Villa` | `villa` | Villa |
+| `Ufficio` | `ufficio` | Ufficio |
+| `Negozio` | `negozio` | Negozio |
+| `Magazzino` | `magazzino` | Magazzino |
+| `Cantina` | `cantina` | Cantina |
+| `Laboratorio` | `laboratorio` | Laboratorio |
+| `Box` | `box` | Box |
+| `PostoAuto` | `posto_auto` | Posto auto |
+| `Tettoia` | `tettoia` | Tettoia |
+| `Capannone` | `capannone` | Capannone |
+
+### AttoStage
+
+Fase della ricerca atto da compravenduto. `Dokicasa\Scanner\Enum\AttoStage`
+
+| Caso | Valore | Significato |
+|---|---|---|
+| `Listing` | `LISTING` | Elenco dei subalterni |
+| `Visure` | `VISURE` | Lettura delle visure storiche |
+| `Notes` | `NOTES` | Scarico dell'atto |
+| `Done` | `DONE` | Conclusa |
+
+### AttoUnitStatus
+
+Stato della visura di un subalterno. `Dokicasa\Scanner\Enum\AttoUnitStatus`
+
+| Caso | Valore | Significato |
+|---|---|---|
+| `Pending` | `PENDING` | Da leggere |
+| `Dispatched` | `DISPATCHED` | In lettura |
+| `Done` | `DONE` | Letta |
+| `Failed` | `FAILED` | Non scaricata |
+| `Unreadable` | `UNREADABLE` | Non leggibile |
+
+### NotaStatus
+
+Stato dello scarico della nota di un atto. `Dokicasa\Scanner\Enum\NotaStatus`
+
+| Caso | Valore | Significato |
+|---|---|---|
+| `NotRequested` | `NOT_REQUESTED` | Non richiesta (include_note false) |
+| `Skipped` | `SKIPPED` | Saltata (atto gia' trovato) |
+| `NotAvailable` | `NOT_AVAILABLE` | Dati insufficienti per la nota |
+| `Dispatched` | `DISPATCHED` | In scarico |
+| `Done` | `DONE` | Scaricata |
+| `Failed` | `FAILED` | Non scaricata |
 
 ### OwnersLookupStatus
 

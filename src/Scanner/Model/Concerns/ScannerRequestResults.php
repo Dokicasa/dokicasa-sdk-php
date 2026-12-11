@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dokicasa\Scanner\Model\Concerns;
 
+use Dokicasa\Scanner\Model\AttoCompravendutoResult;
 use Dokicasa\Scanner\Model\Choice;
 use Dokicasa\Scanner\Model\Company;
 use Dokicasa\Scanner\Model\Owner;
@@ -179,6 +180,19 @@ trait ScannerRequestResults
         $result = $this->resultArray();
 
         return array_key_exists('sezioni', $result) ? SectionsResult::fromArray($result) : null;
+    }
+
+    /**
+     * Il risultato di atto-compravenduto: avanzamento (stage, units_checked/units_total, units)
+     * mentre la ricerca gira, poi l'atto trovato (found, atti, pdf_path). null per gli altri tipi.
+     */
+    public function getAttoCompravenduto(): ?AttoCompravendutoResult
+    {
+        $result = $this->resultArray();
+        $isAtto = (is_array($this->getResult()) && $this->getScanType() === ScanType::AttoCompravenduto)
+            || ($this->getScanType() === null && array_key_exists('stage', $result) && array_key_exists('units_checked', $result));
+
+        return $isAtto ? AttoCompravendutoResult::fromArray($result) : null;
     }
 
     /**

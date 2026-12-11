@@ -218,7 +218,7 @@ final class TypedRequestsTest extends TestCase
         self::assertIsArray($spec);
         self::assertIsArray($spec['types']);
         self::assertIsArray($spec['enums']);
-        $samples = ['foglio' => '1', 'particella' => '2', 'anno_registro' => '2020', 'numero_registro_particolare' => '10', 'provincia' => 'RM'];
+        $samples = ['foglio' => '1', 'particella' => '2', 'anno_registro' => '2020', 'numero_registro_particolare' => '10', 'provincia' => 'RM', 'month' => 7, 'year' => 2026];
         foreach ($spec['types'] as $slug => $type) {
             self::assertIsArray($type);
             self::assertIsArray($type['params']);
@@ -237,7 +237,12 @@ final class TypedRequestsTest extends TestCase
                     self::assertIsArray($enum['values']);
                     $params[$name] = (string) array_key_first($enum['values']);
                 } else {
-                    $params[$name] = $samples[$name] ?? 'Valore';
+                    $params[$name] = $samples[$name] ?? match ($param['type']) {
+                        'integer' => $param['min'] ?? 1,
+                        'number' => is_int($param['min'] ?? null) || is_float($param['min'] ?? null) ? (float) $param['min'] : 1.0,
+                        'list' => ['1'],
+                        default => 'Valore',
+                    };
                 }
             }
             if ($slug === 'visura-tax-data') {

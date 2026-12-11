@@ -16,7 +16,7 @@ use Dokicasa\ScanType;
  *
  * @phpstan-type ParamDefinition array{
  *     prop: string,
- *     type: 'string'|'integer'|'boolean'|'enum',
+ *     type: 'string'|'integer'|'number'|'boolean'|'enum'|'list',
  *     required: bool|string,
  *     enum?: class-string<\BackedEnum>,
  *     wire?: array<string, string>,
@@ -24,8 +24,10 @@ use Dokicasa\ScanType;
  *     hint?: string,
  *     minLength?: int,
  *     maxLength?: int,
- *     min?: int,
- *     max?: int,
+ *     min?: int|float,
+ *     max?: int|float,
+ *     items?: 'string'|'integer'|'number',
+ *     maxItems?: int,
  * }
  * @phpstan-type CrossRule array{when: array<string, string>, forbid: array<string, list<string>>, message: string}
  */
@@ -47,6 +49,17 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
 
     /** @return array<string, ParamDefinition> parametri per nome dell'API */
     abstract protected static function definition(): array;
+
+    /**
+     * Parametri comuni (webhook, callback, force_refresh) che il tipo non accetta: con i
+     * with...() restano impostabili ma non vengono inviati.
+     *
+     * @return list<string>
+     */
+    protected static function omittedCommon(): array
+    {
+        return [];
+    }
 
     /** @return list<CrossRule> */
     protected static function crossRules(): array
@@ -86,7 +99,11 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
                 }
                 $converted = self::coerce($def, $value);
                 if ($converted === null) {
-                    $errors[$key] = 'tipo non valido: atteso ' . ($def['type'] === 'enum' ? 'uno dei valori ammessi' : $def['type']);
+                    $errors[$key] = 'tipo non valido: atteso ' . match ($def['type']) {
+                        'enum' => 'uno dei valori ammessi',
+                        'list' => 'una lista',
+                        default => $def['type'],
+                    };
                     continue;
                 }
                 $args[$def['prop']] = $converted;
@@ -181,16 +198,18 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
         $out = [];
         foreach (static::definition() as $name => $def) {
             $value = $this->{$def['prop']};
-            if ($value === null) {
+            if ($value === null || $value === []) {
                 continue;
             }
             if ($value instanceof \BackedEnum) {
                 $value = $def['wire'][(string) $value->value] ?? $value->value;
+            } elseif (is_array($value)) {
+                $value = array_values($value); // sempre una lista JSON, mai un oggetto
             }
             $out[$name] = $value;
         }
         foreach (['webhook' => $this->webhook, 'callback' => $this->callback, 'force_refresh' => $this->forceRefresh] as $name => $value) {
-            if ($value !== null) {
+            if ($value !== null && !in_array($name, static::omittedCommon(), true)) {
                 $out[$name] = $value;
             }
         }
@@ -222,7 +241,7 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
         if ($value instanceof \BackedEnum) {
             $value = (string) $value->value;
         }
-        $enum = $class::tryFrom($value) ?? $class::tryFrom(strtoupper($value));
+        $enum = $class::tryFrom($value) ?? $class::tryFrom(strtoupper($value)) ?? $class::tryFrom(strtolower($value));
         if ($enum === null) {
             $allowed = implode(', ', array_map(static fn (\BackedEnum $c): string => (string) $c->value, $class::cases()));
             $this->conversionErrors[$field] = "valore non ammesso: {$value} (ammessi: {$allowed})";
@@ -249,7 +268,7 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
                 continue;
             }
             $value = $values[$name];
-            $empty = $value === null || $value === '';
+            $empty = $value === null || $value === '' || $value === [];
             $required = $def['required'];
 
             if ($empty) {
@@ -269,18 +288,15 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
                 continue;
             }
 
-            if (is_string($value)) {
-                $length = mb_strlen($value);
-                if (isset($def['regex']) && preg_match('~' . str_replace('~', '\~', $def['regex']) . '~u', $value) !== 1) {
-                    $errors[$name] = $def['hint'] ?? 'formato non valido';
-                } elseif (isset($def['maxLength']) && $length > $def['maxLength']) {
-                    $errors[$name] = "al massimo {$def['maxLength']} caratteri";
-                } elseif (isset($def['minLength']) && $length < $def['minLength']) {
-                    $errors[$name] = "almeno {$def['minLength']} caratteri";
+            if (is_array($value)) {
+                $error = self::listError($def, $value);
+                if ($error !== null) {
+                    $errors[$name] = $error;
                 }
-            } elseif (is_int($value)) {
-                if ((isset($def['min']) && $value < $def['min']) || (isset($def['max']) && $value > $def['max'])) {
-                    $errors[$name] = 'da ' . ($def['min'] ?? '-') . ' a ' . ($def['max'] ?? '-');
+            } else {
+                $error = self::scalarError($def, $value);
+                if ($error !== null) {
+                    $errors[$name] = $error;
                 }
             }
         }
@@ -310,20 +326,118 @@ abstract class AbstractScanRequest implements ScanRequest, \JsonSerializable
     }
 
     /**
-     * Porta un valore arrivato da un array al tipo del parametro: 123 -> '123' per le
-     * stringhe, '5' -> 5 per gli interi, '1'/'true' -> true per i booleani. null se il
-     * valore non si puo' convertire.
+     * Errore di un valore singolo (stringa o numero), o null se va bene.
      *
      * @param ParamDefinition $def
      */
-    private static function coerce(array $def, mixed $value): string|int|bool|\BackedEnum|null
+    private static function scalarError(array $def, mixed $value): ?string
+    {
+        if (is_string($value)) {
+            $length = mb_strlen($value);
+            if (isset($def['regex']) && preg_match('~' . str_replace('~', '\~', $def['regex']) . '~u', $value) !== 1) {
+                return $def['hint'] ?? 'formato non valido';
+            }
+            if (isset($def['maxLength']) && $length > $def['maxLength']) {
+                return "al massimo {$def['maxLength']} caratteri";
+            }
+            if (isset($def['minLength']) && $length < $def['minLength']) {
+                return "almeno {$def['minLength']} caratteri";
+            }
+
+            return null;
+        }
+        if (is_int($value) || is_float($value)) {
+            if (is_float($value) && !is_finite($value)) {
+                return 'numero non valido';
+            }
+            $min = $def['min'] ?? null;
+            $max = $def['max'] ?? null;
+            if (($min !== null && $value < $min) || ($max !== null && $value > $max)) {
+                return match (true) {
+                    $min !== null && $max !== null => 'da ' . self::number($min) . ' a ' . self::number($max),
+                    $min !== null => 'almeno ' . self::number($min),
+                    default => 'al massimo ' . self::number((float) $max),
+                };
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Errore di una lista: numero di elementi, poi ogni elemento con le regole del parametro
+     * (pattern, lunghezza, minimo e massimo valgono per il singolo elemento).
+     *
+     * @param ParamDefinition $def
+     * @param array<array-key, mixed> $value
+     */
+    private static function listError(array $def, array $value): ?string
+    {
+        if (isset($def['maxItems']) && count($value) > $def['maxItems']) {
+            return "al massimo {$def['maxItems']} elementi";
+        }
+        $items = $def['items'] ?? 'string';
+        foreach (array_values($value) as $i => $item) {
+            $ok = match ($items) {
+                'integer' => is_int($item),
+                'number' => is_int($item) || is_float($item),
+                default => is_string($item),
+            };
+            $position = $i + 1;
+            if (!$ok) {
+                return "elemento {$position}: atteso " . ($items === 'integer' ? 'intero' : ($items === 'number' ? 'numero' : 'stringa'));
+            }
+            $error = self::scalarError($def, $item);
+            if ($error !== null) {
+                return "elemento {$position} (" . (is_string($item) ? "'{$item}'" : (is_int($item) || is_float($item) ? self::number($item) : '?')) . "): {$error}";
+            }
+        }
+
+        return null;
+    }
+
+    /** Numero per i messaggi, all'italiana: 0.5 -> "0,5". */
+    private static function number(int|float $value): string
+    {
+        return str_replace('.', ',', (string) $value);
+    }
+
+    /**
+     * Porta un valore arrivato da un array al tipo del parametro: 123 -> '123' per le
+     * stringhe, '5' -> 5 per gli interi, '0,5' / '0.5' -> 0.5 per i numeri, '1'/'true' -> true
+     * per i booleani, ogni elemento per le liste. null se il valore non si puo' convertire.
+     *
+     * @param ParamDefinition $def
+     *
+     * @return string|int|float|bool|\BackedEnum|list<mixed>|null
+     */
+    private static function coerce(array $def, mixed $value): string|int|float|bool|\BackedEnum|array|null
     {
         return match ($def['type']) {
             'string' => is_string($value) ? $value : (is_int($value) || is_float($value) ? (string) $value : null),
             'integer' => is_int($value) ? $value : (is_string($value) && ctype_digit($value) ? (int) $value : null),
+            'number' => is_int($value) || is_float($value) ? (float) $value : (is_string($value) && is_numeric(str_replace(',', '.', trim($value))) ? (float) str_replace(',', '.', trim($value)) : null),
+            'list' => is_array($value) ? self::coerceList($def['items'] ?? 'string', $value) : null,
             'boolean' => is_bool($value) ? $value : (in_array($value, [0, 1, '0', '1', 'true', 'false'], true) ? in_array($value, [1, '1', 'true'], true) : null),
             'enum' => $value instanceof \BackedEnum ? $value : (is_string($value) ? (isset($def['wire']) ? ((string) array_search($value, $def['wire'], true) ?: $value) : $value) : null),
         };
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     *
+     * @return list<mixed>
+     */
+    private static function coerceList(string $items, array $value): array
+    {
+        $out = [];
+        foreach ($value as $item) {
+            $converted = self::coerce(['prop' => '', 'type' => $items === 'number' ? 'number' : ($items === 'integer' ? 'integer' : 'string'), 'required' => false], $item);
+            // un elemento non convertibile resta com'e': lo segnala validate() con la posizione
+            $out[] = $converted ?? $item;
+        }
+
+        return $out;
     }
 
     private static function stringOrNull(mixed $value): ?string

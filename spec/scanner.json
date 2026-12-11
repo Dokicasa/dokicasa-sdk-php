@@ -1,5 +1,5 @@
 {
-    "version": "2026-12-01",
+    "version": "2026-12-11",
     "enums": {
         "CatastoType": {
             "description": "Catasto da interrogare",
@@ -95,6 +95,60 @@
                 "CANCELLED"
             ]
         },
+        "Tipologia": {
+            "description": "Tipologia dell'immobile venduto (in alternativa alla categoria catastale)",
+            "values": {
+                "appartamento": "Appartamento",
+                "villa": "Villa",
+                "ufficio": "Ufficio",
+                "negozio": "Negozio",
+                "magazzino": "Magazzino",
+                "cantina": "Cantina",
+                "laboratorio": "Laboratorio",
+                "box": "Box",
+                "posto_auto": "Posto auto",
+                "tettoia": "Tettoia",
+                "capannone": "Capannone"
+            }
+        },
+        "AttoStage": {
+            "description": "Fase della ricerca atto da compravenduto",
+            "values": {
+                "LISTING": "Elenco dei subalterni",
+                "VISURE": "Lettura delle visure storiche",
+                "NOTES": "Scarico dell'atto",
+                "DONE": "Conclusa"
+            },
+            "final": [
+                "DONE"
+            ]
+        },
+        "AttoUnitStatus": {
+            "description": "Stato della visura di un subalterno",
+            "values": {
+                "PENDING": "Da leggere",
+                "DISPATCHED": "In lettura",
+                "DONE": "Letta",
+                "FAILED": "Non scaricata",
+                "UNREADABLE": "Non leggibile"
+            },
+            "final": [
+                "DONE",
+                "FAILED",
+                "UNREADABLE"
+            ]
+        },
+        "NotaStatus": {
+            "description": "Stato dello scarico della nota di un atto",
+            "values": {
+                "NOT_REQUESTED": "Non richiesta (include_note false)",
+                "SKIPPED": "Saltata (atto gia' trovato)",
+                "NOT_AVAILABLE": "Dati insufficienti per la nota",
+                "DISPATCHED": "In scarico",
+                "DONE": "Scaricata",
+                "FAILED": "Non scaricata"
+            }
+        },
         "OwnersLookupStatus": {
             "description": "Stato della ricerca dei proprietari (with_owners)",
             "values": {
@@ -147,6 +201,10 @@
         "anno": {
             "regex": "^[0-9]{4}$",
             "description": "Anno di 4 cifre"
+        },
+        "categoria": {
+            "regex": "^[A-Fa-f]\\s*/?\\s*0*[0-9]{1,2}$",
+            "description": "Categoria catastale: A/2, A02 o A2"
         },
         "date": {
             "regex": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
@@ -1557,6 +1615,206 @@
                     "required": false
                 }
             ]
+        },
+        "atto-compravenduto": {
+            "slug": "atto-compravenduto",
+            "class": "AttoCompravenduto",
+            "summary": "Ricerca dell'atto di una compravendita da mese, anno e particella (visure storiche dei subalterni, poi la nota di trascrizione). Prezzo fisso a ricerca",
+            "result": "AttoCompravendutoResult",
+            "$comment": "Validata da AttoCompravendutoController, non da PostScannerRequest: ScannerSdkSpecTest la confronta con le regole del controller",
+            "own_validation": true,
+            "omit_common": [
+                "force_refresh"
+            ],
+            "params": [
+                {
+                    "name": "month",
+                    "type": "integer",
+                    "required": true,
+                    "min": 1,
+                    "max": 12,
+                    "description": "Mese della vendita (1-12)"
+                },
+                {
+                    "name": "year",
+                    "type": "integer",
+                    "required": true,
+                    "min": 1970,
+                    "description": "Anno della vendita"
+                },
+                {
+                    "name": "comune",
+                    "type": "string",
+                    "required": true,
+                    "description": "Comune: nome, codice ISTAT o codice catastale (es. H501)",
+                    "maxLength": 120
+                },
+                {
+                    "name": "provincia",
+                    "type": "string",
+                    "required": true,
+                    "maxLength": 2,
+                    "description": "Sigla della provincia (es. RM). TN e BZ non sono coperte (catasto tavolare)"
+                },
+                {
+                    "name": "foglio",
+                    "type": "string",
+                    "required": true,
+                    "pattern": "foglio",
+                    "description": "Foglio",
+                    "regex": "^[A-Za-z0-9]{1,4}$"
+                },
+                {
+                    "name": "particella",
+                    "type": "string",
+                    "required": true,
+                    "pattern": "particella",
+                    "description": "Particella",
+                    "regex": "^[0-9]{1,5}(/[0-9A-Za-z]{1,4})?$"
+                },
+                {
+                    "name": "sezione",
+                    "type": "string",
+                    "maxLength": 10,
+                    "description": "Sezione",
+                    "required": false
+                },
+                {
+                    "name": "sezione_comune",
+                    "type": "string",
+                    "pattern": "sezione_comune",
+                    "description": "Sezione urbana (es. Napoli, Genova)",
+                    "required": false,
+                    "regex": "^[A-Za-z0-9]{1,10}$"
+                },
+                {
+                    "name": "subalterni",
+                    "type": "list",
+                    "items": "string",
+                    "pattern": "subalterno",
+                    "maxItems": 60,
+                    "description": "Subalterni da controllare, nell'ordine in cui leggerli. Senza, si leggono tutti quelli della particella",
+                    "required": false,
+                    "regex": "^[0-9]{1,4}$"
+                },
+                {
+                    "name": "other_units",
+                    "type": "boolean",
+                    "description": "Solo con subalterni: se l'atto non e' tra quelli, prosegue con gli altri della particella",
+                    "required": false
+                },
+                {
+                    "name": "include_note",
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Con false si ferma agli estremi letti in visura e non scarica la nota (pdf_path null)",
+                    "required": false
+                },
+                {
+                    "name": "categoria",
+                    "type": "string",
+                    "maxLength": 6,
+                    "pattern": "categoria",
+                    "description": "Dati della vendita, tutti facoltativi: fanno leggere prima i subalterni piu' simili, nessuno viene escluso. Categoria catastale: A/2, A02 o A2",
+                    "required": false,
+                    "regex": "^[A-Fa-f]\\s*/?\\s*0*[0-9]{1,2}$"
+                },
+                {
+                    "name": "tipologia",
+                    "type": "enum",
+                    "enum": "Tipologia",
+                    "description": "In alternativa alla categoria, se non la si conosce",
+                    "required": false
+                },
+                {
+                    "name": "classe",
+                    "type": "string",
+                    "maxLength": 4,
+                    "description": "Classe catastale",
+                    "required": false
+                },
+                {
+                    "name": "vani",
+                    "type": "number",
+                    "min": 0.5,
+                    "max": 100,
+                    "description": "Consistenza in vani catastali",
+                    "required": false
+                },
+                {
+                    "name": "superficie",
+                    "type": "number",
+                    "min": 1,
+                    "max": 100000,
+                    "description": "Superficie in mq",
+                    "required": false
+                },
+                {
+                    "name": "rendita",
+                    "type": "number",
+                    "min": 0.01,
+                    "description": "Rendita catastale in euro",
+                    "required": false
+                },
+                {
+                    "name": "prezzo",
+                    "type": "number",
+                    "min": 1,
+                    "description": "Prezzo della vendita: distingue box e cantine dalle abitazioni quando mancano categoria e tipologia",
+                    "required": false
+                },
+                {
+                    "name": "indirizzo",
+                    "type": "string",
+                    "maxLength": 150,
+                    "description": "Indirizzo",
+                    "required": false
+                },
+                {
+                    "name": "civico",
+                    "type": "string",
+                    "maxLength": 10,
+                    "description": "Numero civico",
+                    "required": false
+                },
+                {
+                    "name": "scala",
+                    "type": "string",
+                    "maxLength": 10,
+                    "description": "Scala",
+                    "required": false
+                },
+                {
+                    "name": "piano",
+                    "type": "string",
+                    "maxLength": 10,
+                    "description": "Piano: T per terra, S1 per primo interrato",
+                    "required": false
+                },
+                {
+                    "name": "interno",
+                    "type": "string",
+                    "maxLength": 10,
+                    "description": "Interno",
+                    "required": false
+                },
+                {
+                    "name": "webhook",
+                    "type": "string",
+                    "format": "url",
+                    "description": "URL chiamato in POST a fine ricerca con { scanner_request }, firmato nell'header Signature (HMAC-SHA256 con la tua API key)",
+                    "common": true,
+                    "required": false
+                },
+                {
+                    "name": "callback",
+                    "type": "string",
+                    "format": "url",
+                    "description": "URL chiamato a fine ricerca con il risultato compatto { id, type, status, percentage, result, ... }",
+                    "common": true,
+                    "required": false
+                }
+            ]
         }
     },
     "models": {
@@ -2056,6 +2314,159 @@
                 "sezioni": {
                     "type": "list",
                     "model": "Section"
+                }
+            }
+        },
+        "AttoCompravendutoResult": {
+            "description": "Risultato di atto-compravenduto: avanzamento mentre gira, poi l'atto trovato",
+            "fields": {
+                "stage": {
+                    "type": "enum",
+                    "enum": "AttoStage"
+                },
+                "found": {
+                    "type": "boolean",
+                    "description": "true se nel mese c'e' un atto; null finche' la ricerca gira"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string",
+                    "description": "Con status ERROR: NO_UNITS, TOO_MANY_UNITS, LISTING_FAILED, VISURE_FAILED, NOTA_FAILED, TIMEOUT"
+                },
+                "units_total": {
+                    "type": "integer",
+                    "default": 0
+                },
+                "units_checked": {
+                    "type": "integer",
+                    "default": 0
+                },
+                "units": {
+                    "type": "map",
+                    "model": "AttoUnit",
+                    "description": "Subalterno -> stato della sua visura"
+                },
+                "ranked_by": {
+                    "type": "list",
+                    "items": "string",
+                    "description": "Dati della vendita usati per l'ordine dei subalterni"
+                },
+                "atti": {
+                    "type": "map",
+                    "model": "Atto",
+                    "description": "Atti del mese (chiave registro/anno), le compravendite per prime"
+                },
+                "pdf_path": {
+                    "type": "string",
+                    "description": "URL dell'atto (nota di trascrizione), da scaricare con l'API key"
+                },
+                "request_id": {
+                    "type": "string"
+                },
+                "is_nota_negativa": {
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "AttoUnit": {
+            "description": "Un subalterno letto dalla ricerca atto da compravenduto",
+            "fields": {
+                "status": {
+                    "type": "enum",
+                    "enum": "AttoUnitStatus"
+                },
+                "scanner_request_id": {
+                    "type": "integer",
+                    "description": "Ricerca della visura storica"
+                },
+                "score": {
+                    "type": "number",
+                    "description": "Somiglianza ai dati della vendita (con i dati facoltativi)"
+                },
+                "matched": {
+                    "type": "list",
+                    "items": "string",
+                    "description": "Dati della vendita che corrispondono"
+                },
+                "atti": {
+                    "type": "list",
+                    "model": "Atto",
+                    "description": "Atti letti nella visura storica"
+                },
+                "error": {
+                    "type": "string"
+                }
+            }
+        },
+        "Atto": {
+            "description": "Un atto letto in visura storica",
+            "fields": {
+                "key": {
+                    "type": "string"
+                },
+                "date": {
+                    "type": "string",
+                    "description": "Data dell'atto (GG/MM/AAAA)"
+                },
+                "month": {
+                    "type": "integer"
+                },
+                "year": {
+                    "type": "integer"
+                },
+                "notary": {
+                    "type": "string"
+                },
+                "notary_seat": {
+                    "type": "string"
+                },
+                "repertorio": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string",
+                    "description": "Es. COMPRAVENDITA"
+                },
+                "is_sale": {
+                    "type": "boolean",
+                    "default": false
+                },
+                "registro_particolare": {
+                    "type": "string"
+                },
+                "anno_registro": {
+                    "type": "string"
+                },
+                "conservatoria": {
+                    "type": "string"
+                },
+                "recorded_at": {
+                    "type": "string",
+                    "description": "Data di registrazione (GG/MM/AAAA)"
+                },
+                "matched_on": {
+                    "type": "string",
+                    "description": "deed_date o recorded_date"
+                },
+                "subalterni": {
+                    "type": "list",
+                    "items": "string"
+                },
+                "visura_request_id": {
+                    "type": "integer"
+                },
+                "nota_request_id": {
+                    "type": "integer"
+                },
+                "nota_status": {
+                    "type": "enum",
+                    "enum": "NotaStatus"
+                },
+                "pdf_path": {
+                    "type": "string"
                 }
             }
         },

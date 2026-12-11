@@ -2,6 +2,27 @@
 
 Le versioni seguono il [versionamento semantico](https://semver.org/lang/it/).
 
+## 0.4.0 — 11/12/2026
+
+Nuova ricerca **atto-compravenduto** (specifica 2026-12-11). Tutto quello che c'era prima funziona come prima.
+
+- `Dokicasa\Scanner\Request\AttoCompravenduto` e `ScanType::AttoCompravenduto`: l'atto di una
+  compravendita da mese, anno e particella. Nuovi enum `Tipologia`, `AttoStage`, `AttoUnitStatus`,
+  `NotaStatus` (gli ultimi con `isFinal()` dove la specifica dichiara gli stati finali).
+- Risultato tipizzato: `ScannerRequest::getAttoCompravenduto()` restituisce `AttoCompravendutoResult`
+  (`getStage()`, `getFound()`, `getUnits()` subalterno -> `AttoUnit`, `getAtti()` "registro/anno" ->
+  `Atto`, `getRankedBy()`, `getPdfPath()`, più `isDone()`, `getProgress()` e `getFoundAtto()`).
+  Le mappe vuote che l'API manda come `[]` danno `[]`. `getPdfUrl()` funziona come per le altre
+  ricerche PDF.
+- `downloadDocument()` accetta anche un modello con `pdf_path` (es. un `Atto`).
+- Generatore: parametri `number` (float, minimo e massimo anche decimali, `'0,5'` accettato da
+  `fromArray()`), parametri `list` con regola e `maxItems` applicati a ogni elemento ("elemento 2
+  ('7a'): ..."), liste di scalari e mappe di modelli nei risultati, interi con valore predefinito,
+  `omit_common` (parametri comuni non inviati). I messaggi di minimo/massimo con un solo limite ora
+  dicono "almeno X" / "al massimo Y".
+- Gli enum con valori minuscoli si possono passare anche in maiuscolo (`'POSTO_AUTO'`).
+- User-Agent `dokicasa-php/0.4.0`. 184 test, PHPStan livello max.
+
 ## 0.3.2 — 01/12/2026
 
 - `units()` legge prima `/results` e usa le unità dentro il risultato solo se `/results` è vuoto. Prima,

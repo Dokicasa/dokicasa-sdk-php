@@ -164,6 +164,7 @@ tutti i parametri e i valori ammessi, è in [docs/ricerche.md](docs/ricerche.md)
 | `NotaCatasto` / `NotaTaxData` | Nota di trascrizione o iscrizione (PDF) |
 | `MappaCatasto` / `MappaSezioni` / `ElaboratoPlanimetrico` / `ElencoImmobili` | Mappe ed elaborati (PDF) |
 | `BulkListAddresses` | Censimento di zona |
+| `AttoCompravenduto` | Atto di una compravendita da mese, anno e particella (PDF della nota) |
 
 ```php
 use Dokicasa\Scanner\Enum\{CatastoType, FormatoMappa, MappaTipoRichiesta, TipoFoglio};
@@ -230,6 +231,7 @@ diventa un errore con l'elenco dei valori ammessi.
 | `getAddresses()` | le vie del passo 1 di `ListAddresses` |
 | `needsSelection()`, `getChoices()`, `getParcelChoices()` | la scelta richiesta nelle ricerche in più passi (omonimi; immobili o note delle visure, ispezioni e note) |
 | `getSections()` | le sezioni del comune (`MappaSezioni`) |
+| `getAttoCompravenduto()` | avanzamento e atto trovato (`AttoCompravenduto`) |
 | `getOwnersLookup()` | l'avanzamento dei proprietari (`with_owners`) |
 | `raw()`, `get('campo.annidato')` | il JSON dell'API così com'è, anche i campi che l'SDK non conosce |
 
@@ -285,6 +287,45 @@ if ($visura->needsSelection()) {
 ```
 
 `getValue()` va rimandato identico, così com'è: l'SDK non lo tocca.
+
+### Atto da compravenduto
+
+Da mese, anno e particella di una vendita, la ricerca legge le visure storiche dei subalterni e
+scarica la nota di trascrizione dell'atto. I dati facoltativi della vendita (categoria o tipologia,
+vani, superficie, rendita, prezzo, indirizzo...) non escludono nessun subalterno: fanno solo leggere
+prima quelli più simili. `subalterni` è una lista (al massimo 60), controllata elemento per elemento.
+
+```php
+use Dokicasa\Scanner\Enum\Tipologia;
+use Dokicasa\Scanner\Request\AttoCompravenduto;
+
+$ricerca = new AttoCompravenduto(
+    month: 7, year: 2026,
+    comune: 'Genova', provincia: 'GE', foglio: '12', particella: '345',
+    tipologia: Tipologia::Appartamento,
+    vani: 4.5,
+    prezzo: 180000,
+);
+
+$req = $dk->scanner->run($ricerca, [
+    'timeoutMs' => 30 * 60 * 1000,   // con molti subalterni ci vuole tempo
+    'onProgress' => function (array $p): void { echo $p['percentage'] ?? 0, "%\n"; },
+]);
+
+$esito = $req->getAttoCompravenduto();          // AttoCompravendutoResult
+if ($esito?->getFound()) {
+    $atto = $esito->getFoundAtto();             // Atto: getDate(), getNotary(), getRepertorio(), getSubalterni()...
+    echo $atto?->getDescription(), ' del ', $atto?->getDate(), ' notaio ', $atto?->getNotary(), PHP_EOL;
+    $dk->scanner->downloadDocument($req, __DIR__ . '/atto.pdf');   // il PDF della nota
+}
+foreach ($esito?->getUnits() ?? [] as $subalterno => $unit) {   // AttoUnit: getStatus(), getScore(), getAtti()...
+    echo $subalterno, ' ', $unit->getStatus()?->label(), PHP_EOL;
+}
+```
+
+Mentre gira, `getStage()` dice la fase (`AttoStage`), `getUnitsChecked()` / `getUnitsTotal()` e
+`getProgress()` l'avanzamento. `downloadDocument()` accetta anche un singolo `Atto` con il suo
+`pdf_path`. Questa ricerca non accetta `force_refresh`: `withForceRefresh()` non viene inviato.
 
 ### Stile ad array
 

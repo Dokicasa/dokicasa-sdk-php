@@ -27,4 +27,5 @@ enum ScanType: string
     case ImmobiliByName = 'immobili-by-name';
     case ListAddresses = 'list-addresses';
     case BulkListAddresses = 'bulk-list-addresses';
+    case AttoCompravenduto = 'atto-compravenduto';
 }
